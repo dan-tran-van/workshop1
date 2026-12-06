@@ -29,7 +29,8 @@ cd api && pip install -r requirements.txt
 - **Backend (`api/`)**: FastAPI + SQLAlchemy 2.0 + SQLite (`data.db`).
   - `app/models.py`: SQLAlchemy models (`User`, `Restaurant`, `Review`, `Analysis`, `SyncTarget`, `SyncRun`, `Notification`).
   - `app/schemas.py`: Pydantic v2 schemas.
-  - `app/services/analysis.py`: OpenAI review sentiment & aspect breakdown analysis with caching and heuristic fallback.
+  - `app/services/llm.py`: LangChain layer, the only module that builds chat/embedding models (`ChatOpenAI`, `OpenAIEmbeddings`) and the structured-output chain. Services never import the `openai` SDK directly. Diagram: `docs/langchain-migration.md`.
+  - `app/services/analysis.py`: LLM (LangChain) review sentiment & aspect breakdown analysis with caching and heuristic fallback.
   - `app/services/sync.py`: Google Places review sync with mock support.
   - `app/services/notifications.py`: bad review notifications, recorded after a successful sync for new Google reviews rated at or below `BAD_REVIEW_RATING_THRESHOLD`.
   - `app/services/auth.py` and `app/routers/auth.py`: password hashing, bearer tokens, role checks, and admin user management.
@@ -44,7 +45,7 @@ cd api && pip install -r requirements.txt
 - **Type Annotations**: Enforce explicit type hints on all function arguments and return types.
 - **Error Handling**: Use `fastapi.HTTPException` with explicit HTTP status codes (`status.HTTP_404_NOT_FOUND`, etc.).
 - **Async/Sync**: SQLAlchemy session is synchronous (`SessionLocal`), so route handlers interacting with the DB can be standard `def` functions (FastAPI runs them in threadpools) or handle sessions carefully if async.
-- **AI Calling**: Always wrap OpenAI API calls with try/except and fallback to `generate_mock_analysis` so the server never crashes on missing keys or network errors.
+- **AI Calling**: Build models only through `app/services/llm.py` (LangChain). Always wrap LLM calls with try/except and fallback to `generate_mock_analysis` so the server never crashes on missing keys or network errors.
 
 ## Git & PR Guidelines
 

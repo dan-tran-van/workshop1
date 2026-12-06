@@ -36,7 +36,7 @@ Backend storage architecture and SQL-vector migration guide: [Pinecone vector st
 
 ```text
 workshop1/
-├── api/                  # FastAPI backend (SQL transactional data, Pinecone vectors, OpenAI analytics)
+├── api/                  # FastAPI backend (SQL transactional data, Pinecone vectors, LangChain + OpenAI analytics)
 │   ├── app/              # Application source code
 │   ├── tests/            # API integration tests
 │   ├── Dockerfile        # Container build definition for backend service

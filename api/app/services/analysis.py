@@ -9,6 +9,7 @@ from sqlalchemy import func
 from app.config import settings
 from app.models import Restaurant, Review, Analysis
 from app.schemas import AnalysisResultPayload, AspectBreakdown, ImprovementSuggestion, StrengthItem
+from app.services.llm import build_structured_chain, resolve_chat_model_name
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -318,14 +319,12 @@ def generate_mock_analysis(restaurant_name: str, reviews: List[Review]) -> Tuple
     return overall_sentiment, result_json
 
 
-def analyze_with_openai(restaurant_name: str, reviews: List[Review], model_name: str) -> Tuple[str, Dict[str, Any]]:
+def analyze_with_llm(restaurant_name: str, reviews: List[Review], model_name: str) -> Tuple[str, Dict[str, Any]]:
     """
-    Call OpenAI API to generate structured insights and prioritized recommendations
+    Run the LangChain structured-output chain to generate insights and prioritized recommendations
     using the Two-Stage Hybrid pattern (Deterministic Aggregation + Stratified Sampling).
+    Raises on provider errors or output that does not match AnalysisResultPayload.
     """
-    from openai import OpenAI
-    client = OpenAI(api_key=settings.OPENAI_API_KEY)
-
     metrics = calculate_global_review_metrics(reviews)
     sampled_reviews = sample_stratified_reviews(reviews, target_limit=45)
 
@@ -392,30 +391,20 @@ Please return a JSON object with this exact structure:
 }}
 """
 
-    effective_model = model_name or settings.OPENAI_MODEL or "gpt-4o-mini"
+    effective_model = resolve_chat_model_name(model_name)
     logger.info(
-        f"[Analysis Stage 3] Calling OpenAI ({effective_model}) for '{restaurant_name}' "
+        f"[Analysis Stage 3] Calling LLM ({effective_model}) via LangChain for '{restaurant_name}' "
         f"with {len(reviews_summary)} stratified quotes (scanned from {len(reviews)} total reviews)..."
     )
     start_time = time.perf_counter()
 
-    response = client.chat.completions.create(
-        model=effective_model,
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt}
-        ],
-        response_format={"type": "json_object"},
-        temperature=0.2
-    )
+    chain = build_structured_chain(system_prompt, AnalysisResultPayload, model=effective_model, temperature=0.2)
+    validated: AnalysisResultPayload = chain.invoke({"user_prompt": user_prompt})
 
     elapsed_s = time.perf_counter() - start_time
-    content = response.choices[0].message.content
-    parsed = json.loads(content)
-    validated = AnalysisResultPayload.model_validate(parsed)
     sentiment = validated.overall_sentiment
     logger.info(
-        f"[Analysis Stage 3] OpenAI ({effective_model}) completed in {elapsed_s:.2f}s "
+        f"[Analysis Stage 3] LLM ({effective_model}) completed in {elapsed_s:.2f}s "
         f"with overall_sentiment='{sentiment}'"
     )
     return sentiment, validated.model_dump()
@@ -462,9 +451,9 @@ def get_or_run_restaurant_analysis(
     model_name = requested_model or settings.OPENAI_MODEL or "gpt-4o-mini"
     if settings.OPENAI_API_KEY:
         try:
-            sentiment, result_json = analyze_with_openai(restaurant.name, reviews, model_name)
+            sentiment, result_json = analyze_with_llm(restaurant.name, reviews, model_name)
         except Exception as e:
-            logger.error(f"OpenAI analysis failed: {e}. Falling back to heuristic mock analyzer.")
+            logger.error(f"LLM analysis failed: {e}. Falling back to heuristic mock analyzer.")
             sentiment, result_json = generate_mock_analysis(restaurant.name, reviews)
             model_name = "heuristic-fallback"
     else:

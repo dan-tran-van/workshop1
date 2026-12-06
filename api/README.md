@@ -15,6 +15,7 @@ A FastAPI backend powered by SQLite (and SQLAlchemy) for transactional restauran
   - Prioritized actionable improvement steps and key strengths for marketing.
   - **Two-Stage Hybrid Context Compression**: Handles large review datasets (1k–10k+ reviews) with 100% data coverage by combining an $O(N)$ deterministic statistical engine with high-signal stratified sampling (capturing pain points, praises, and recency), reducing token context by 98%+ while executing in ~1.5s with a single LLM call. See [detailed architecture](docs/analysis-context-compression.md).
   - Automatic analysis caching for instant loading and low token costs.
+  - LLM calls go through LangChain (`app/services/llm.py`): `prompt | ChatOpenAI (JSON mode) | PydanticOutputParser`. See [LangChain migration](../docs/langchain-migration.md).
   - Intelligent fallback analyzer if OpenAI API key is not configured.
 - **Sync Jobs**:
   - Google Places API integration (`place_id` lookups) with mock fallback for local testing.

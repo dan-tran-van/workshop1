@@ -9,13 +9,13 @@ from functools import lru_cache
 from numbers import Real
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from openai import OpenAI
 from pinecone import Pinecone
 from sqlalchemy import bindparam, inspect, text as sql_text
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models import Restaurant, Review
+from app.services.llm import get_embeddings_model
 
 logger = logging.getLogger(__name__)
 
@@ -238,7 +238,7 @@ def search_similar_reviews(
 
 
 def embed_texts(texts: Sequence[str], model: Optional[str] = None) -> List[List[float]]:
-    """Generate embeddings via OpenAI; an unset key or provider failure disables semantic search."""
+    """Generate embeddings via LangChain; an unset key or provider failure disables semantic search."""
     if not settings.OPENAI_API_KEY or not texts:
         return []
     cleaned = [text.strip() for text in texts]
@@ -247,10 +247,7 @@ def embed_texts(texts: Sequence[str], model: Optional[str] = None) -> List[List[
 
     model_name = _model_name(model)
     try:
-        client = OpenAI(api_key=settings.OPENAI_API_KEY)
-        response = client.embeddings.create(model=model_name, input=cleaned)
-        ordered = sorted(response.data, key=lambda item: item.index)
-        vectors = [_validated_vector(item.embedding) for item in ordered]
+        vectors = [_validated_vector(vector) for vector in get_embeddings_model(model_name).embed_documents(cleaned)]
         if len(vectors) != len(cleaned):
             raise ValueError("Embedding provider returned an unexpected number of vectors")
         return vectors

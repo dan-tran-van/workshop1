@@ -132,7 +132,8 @@ uvicorn app.main:app --reload --port 8000
    - Deduplicate external entities: duplicate external review IDs must return HTTP 409 Conflict rather than throwing unhandled database exceptions.
 
 3. **Resilient AI Calling & Cache Freshness**:
-   - Never let an OpenAI API outage or missing API key crash the application.
+   - Build chat and embedding models only through `app/services/llm.py` (LangChain); do not import the `openai` SDK in services. See `docs/langchain-migration.md`.
+   - Never let an LLM provider outage or missing API key crash the application.
    - Validate LLM JSON outputs against Pydantic schemas with strict enums; malformed outputs must safely trigger the heuristic mock fallback.
    - Always check for cached analyses before triggering an LLM call unless explicitly instructed with `force_refresh=True`.
    - Cache invalidation: compare `latest_analysis.review_count == review_count` so inserting new or backdated reviews invalidates stale cache snapshots.
