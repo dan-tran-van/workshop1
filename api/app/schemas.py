@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import List, Optional, Any, Dict, Literal
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 UserRole = Literal["OWNER", "ANALYST", "ADMIN"]
@@ -345,6 +345,48 @@ class GapExplanationResponse(BaseModel):
     status: GapStatus
     explanation: str
     evidence: List[GapEvidence]
+    model: str
+
+
+# --------------------------------------------------------
+# Manager Chatbot Schemas
+# --------------------------------------------------------
+CHAT_MAX_MESSAGE_LENGTH = 1000
+CHAT_MAX_HISTORY_CONTENT_LENGTH = 4000
+CHAT_MAX_HISTORY_TURNS = 10
+
+
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=CHAT_MAX_HISTORY_CONTENT_LENGTH)
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=CHAT_MAX_MESSAGE_LENGTH)
+    # Stateless chat: the client sends the earlier turns back with every message.
+    history: List[ChatTurn] = Field(default_factory=list, max_length=CHAT_MAX_HISTORY_TURNS * 2)
+
+    @field_validator("message")
+    @classmethod
+    def message_must_not_be_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Message must not be blank")
+        return value.strip()
+
+
+class ChatSource(BaseModel):
+    review_id: int
+    author_name: str
+    rating: float
+    text: str
+    published_at: datetime
+
+
+class ChatResponse(BaseModel):
+    answer: str
+    sources: List[ChatSource] = Field(default_factory=list)
+    analysis_id: Optional[int] = None
+    retrieval_mode: Literal["semantic", "keyword", "recent"]
     model: str
 
 

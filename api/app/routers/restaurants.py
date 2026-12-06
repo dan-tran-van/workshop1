@@ -13,9 +13,12 @@ from app.schemas import (
     RestaurantDetailResponse,
     RestaurantCreate,
     AnalysisResponse,
+    ChatRequest,
+    ChatResponse,
     TriggerAnalysisRequest
 )
 from app.services.analysis import get_or_run_restaurant_analysis
+from app.services.chat import answer_manager_question
 from app.services.tts import (
     TTSModelLoadingError,
     TTSNotConfiguredError,
@@ -172,6 +175,30 @@ def get_restaurant_analyses_history(
         .all()
     )
     return analyses
+
+
+@router.post("/{restaurant_id}/chat", response_model=ChatResponse)
+def chat_with_restaurant_assistant(
+    restaurant_id: int,
+    payload: ChatRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Answer a manager question grounded in this restaurant's latest analysis and reviews."""
+    restaurant = db.query(Restaurant).filter(Restaurant.id == restaurant_id).first()
+    if restaurant is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Restaurant not found")
+    ensure_restaurant_access(restaurant, current_user)
+    try:
+        return answer_manager_question(db, restaurant_id, payload.message, payload.history)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Manager chat failed for restaurant %s", restaurant_id)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to answer the question"
+        ) from exc
 
 
 @router.post("/{restaurant_id}/analyses/{analysis_id}/tts")

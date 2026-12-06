@@ -55,8 +55,10 @@ import {
   type ComparisonViewMode,
 } from "./components/CriteriaComparison";
 import { MarketComparisonPage } from "./components/MarketComparison";
+import { ManagerChatbot } from "./components/ManagerChatbot";
 import { ReviewSearchPage } from "./components/ReviewSearch";
 import { ReadAloudButton } from "./components/ReadAloudButton";
+import type { ChatResponse, ChatTurn } from "./types/chat";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000").replace(/\/$/, "");
 
@@ -465,6 +467,15 @@ function Dashboard({ currentUser, onSignOut }: { currentUser: AuthUser; onSignOu
     [],
   );
 
+  const sendChatMessage = useCallback(
+    (restaurantId: number, message: string, history: ChatTurn[]) =>
+      request<ChatResponse>(`/restaurants/${restaurantId}/chat`, {
+        method: "POST",
+        body: JSON.stringify({ message, history }),
+      }),
+    [],
+  );
+
   async function runAnalysis(forceRefresh = false) {
     if (!selectedId) return;
     const previousLatestId = detail?.latest_analysis?.id ?? null;
@@ -703,6 +714,7 @@ function Dashboard({ currentUser, onSignOut }: { currentUser: AuthUser; onSignOu
               onSelect={setSelectedId}
               onAnalyze={runAnalysis}
               onFetchAnalysisAudio={fetchAnalysisAudio}
+              onSendChatMessage={sendChatMessage}
               onSelectBaseline={handleSelectBaseline}
               onChangeComparisonViewMode={setComparisonViewMode}
               onGoToRestaurants={() => setPage("restaurants")}
@@ -723,6 +735,7 @@ function Dashboard({ currentUser, onSignOut }: { currentUser: AuthUser; onSignOu
               onCompare={handleCompareFromHistory}
               onAnalyze={runAnalysis}
               onFetchAnalysisAudio={fetchAnalysisAudio}
+              onSendChatMessage={sendChatMessage}
               analyzing={analyzing}
             />
           )}
@@ -938,6 +951,7 @@ function RestaurantWorkspace(props: {
   onSelect: (id: number) => void;
   onAnalyze: (refresh?: boolean) => void;
   onFetchAnalysisAudio: (restaurantId: number, analysisId: number, signal?: AbortSignal) => Promise<Blob>;
+  onSendChatMessage: (restaurantId: number, message: string, history: ChatTurn[]) => Promise<ChatResponse>;
   onSelectBaseline: (value: number | "none") => void;
   onChangeComparisonViewMode: (mode: ComparisonViewMode) => void;
   onGoToRestaurants: () => void;
@@ -1006,6 +1020,7 @@ function RestaurantWorkspace(props: {
                   analyzing={props.analyzing}
                   onAnalyze={props.onAnalyze}
                   onFetchAnalysisAudio={props.onFetchAnalysisAudio}
+                  onSendChatMessage={props.onSendChatMessage}
                   onSelectBaseline={props.onSelectBaseline}
                   onChangeComparisonViewMode={props.onChangeComparisonViewMode}
                 />
@@ -1046,6 +1061,7 @@ function RestaurantDetails({
   analyzing,
   onAnalyze,
   onFetchAnalysisAudio,
+  onSendChatMessage,
   onSelectBaseline,
   onChangeComparisonViewMode,
 }: {
@@ -1061,9 +1077,16 @@ function RestaurantDetails({
   analyzing: boolean;
   onAnalyze: (refresh?: boolean) => void;
   onFetchAnalysisAudio: (restaurantId: number, analysisId: number, signal?: AbortSignal) => Promise<Blob>;
+  onSendChatMessage: (restaurantId: number, message: string, history: ChatTurn[]) => Promise<ChatResponse>;
   onSelectBaseline: (value: number | "none") => void;
   onChangeComparisonViewMode: (mode: ComparisonViewMode) => void;
 }) {
+  const [chatOpen, setChatOpen] = useState(false);
+
+  useEffect(() => {
+    setChatOpen(false);
+  }, [detail.id]);
+
   const reviews = detail.reviews ?? [];
   const comparisonByAspect = useMemo(() => {
     const map = new Map<string, AspectComparisonItem>();
@@ -1153,6 +1176,26 @@ function RestaurantDetails({
             <div className="strength-heading"><span className="strength-icon"><ThumbsUp size={15} /></span><div><h4>What guests love</h4><p>Keep doing what you do best.</p></div></div>
             <div className="strength-chips">{analysis.strengths_to_keep.slice(0, 3).map((item) => <span className="strength-chip" key={item.aspect}><Check size={12} />{titleCase(item.aspect)}</span>)}</div>
           </div>}
+          <div className="chat-cta-bar">
+            <div className="chat-cta-copy">
+              <span className="chat-cta-icon"><MessageSquareText size={15} /></span>
+              <div>
+                <h4>Have follow-up questions about these insights?</h4>
+                <p>Ask our assistant about root causes, reviews, or next steps.</p>
+              </div>
+            </div>
+            <button type="button" className="button button-primary chat-ask-button" onClick={() => setChatOpen(true)}>
+              <MessageSquareText size={14} /> Ask chatbot
+            </button>
+          </div>
+          <ManagerChatbot
+            restaurantId={detail.id}
+            restaurantName={detail.name}
+            analysis={analysis}
+            open={chatOpen}
+            onClose={() => setChatOpen(false)}
+            onSendMessage={onSendChatMessage}
+          />
         </div>
       ) : <div className="analysis-empty"><div className="analysis-empty-icon"><Sparkles size={20} /></div><strong>See the story behind your reviews</strong><p>Get a clear snapshot of sentiment, guest favorites, and the changes that could make the biggest difference.</p><button type="button" className="text-button" onClick={() => onAnalyze(false)} disabled={analyzing}>Generate your first analysis <ArrowRight size={14} /></button></div>}
 
@@ -1246,6 +1289,7 @@ function InsightsPage({
   onCompare,
   onAnalyze,
   onFetchAnalysisAudio,
+  onSendChatMessage,
   analyzing,
 }: {
   restaurants: Restaurant[];
@@ -1260,8 +1304,15 @@ function InsightsPage({
   onCompare: (restaurantId: number, baselineId: number) => void;
   onAnalyze: (refresh?: boolean) => void;
   onFetchAnalysisAudio: (restaurantId: number, analysisId: number, signal?: AbortSignal) => Promise<Blob>;
+  onSendChatMessage: (restaurantId: number, message: string, history: ChatTurn[]) => Promise<ChatResponse>;
   analyzing: boolean;
 }) {
+  const [chatOpen, setChatOpen] = useState(false);
+
+  useEffect(() => {
+    setChatOpen(false);
+  }, [detail?.id]);
+
   const analyzed = restaurants.filter((restaurant) => restaurant.id === detail?.id && detail.latest_analysis);
   const latestAnalysisIdByRestaurant = useMemo(() => {
     const map = new Map<number, number>();
@@ -1302,7 +1353,23 @@ function InsightsPage({
               </div>
             </div>
             <p className="analysis-summary">{detail.latest_analysis.result_json.summary}</p>
-            <div className="insight-result-footer"><span><TrendingLabel trend={detail.latest_analysis.result_json.estimated_rating_trend} /></span><button type="button" className="text-button" onClick={() => onSelect(detail.id)}>Open restaurant <ArrowRight size={14} /></button></div>
+            <div className="insight-result-footer">
+              <span><TrendingLabel trend={detail.latest_analysis.result_json.estimated_rating_trend} /></span>
+              <div className="insight-footer-actions">
+                <button type="button" className="button button-secondary chat-ask-button" onClick={() => setChatOpen(true)}>
+                  <MessageSquareText size={14} /> Ask chatbot
+                </button>
+                <button type="button" className="text-button" onClick={() => onSelect(detail.id)}>Open restaurant <ArrowRight size={14} /></button>
+              </div>
+            </div>
+            <ManagerChatbot
+              restaurantId={detail.id}
+              restaurantName={detail.name}
+              analysis={detail.latest_analysis.result_json}
+              open={chatOpen}
+              onClose={() => setChatOpen(false)}
+              onSendMessage={onSendChatMessage}
+            />
           </div>
         ) : <EmptyState title="Your insights are one click away" description={restaurants.length ? "Select a restaurant and generate an analysis to see what your guests are telling you." : "Add restaurants and reviews to start understanding your guest experience."} />}
       </div>
