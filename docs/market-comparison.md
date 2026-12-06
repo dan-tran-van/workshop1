@@ -26,7 +26,7 @@ competitors inside a radius needs the Google Places API, which is not configured
 | Acceptance criterion | MVP behavior |
 | :--- | :--- |
 | First suggestion: 5-10 competitors with name, distance, rating, review count, cuisine | Up to `COMPETITOR_MAX_SUGGESTIONS` (10) competitors. Distance and cuisine are returned as `null` and shown as "Not available". |
-| Selection criteria: radius, same cuisine, similar price and review volume | **Radius, cuisine, and price are not applied** (no data). Candidates: every other restaurant in the workspace. Ranking: restaurants **with collected reviews first**, then restaurants without reviews. When both the owner's restaurant and a candidate have stored review embeddings (`review_embeddings`), reviewed competitors are ranked by **cosine similarity of their review centroids** first, falling back to closest **Google review volume** (`user_rating_count`). |
+| Selection criteria: radius, same cuisine, similar price and review volume | **Radius, cuisine, and price are not applied** (no data). Candidates: every other restaurant in the workspace. Ranking: restaurants **with collected reviews first**, then restaurants without reviews. When both the owner's restaurant and a candidate have review vectors in Pinecone, reviewed competitors are ranked by review-profile similarity first, falling back to closest **Google review volume** (`user_rating_count`). |
 | Each competitor shows why it was suggested | `reasons` list, for example "92% similar guest review profile", "5 collected reviews, compared on the same criteria", "404 Google reviews (yours: 536)", "Pinned by you". |
 | Pin / Dismiss updates the list immediately; pinned are always kept; dismissed are not suggested again | `PUT /restaurants/{id}/competitors/{competitor_id}` with `PINNED` or `DISMISSED` returns the updated set. Pinned and manual competitors are always listed first and count toward the 10 slots. Dismissed competitors are listed separately and can be restored (`DELETE` resets the choice). |
 | Manual add uses the same comparison criteria | Owners pick from restaurants **already in the workspace** (`GET .../competitors/candidates`, then `PUT` with `MANUAL`). Candidate search combines lexical name/address matching with semantic review matching when query embeddings are available. Manual competitors are scored exactly like suggested ones. |
@@ -118,18 +118,19 @@ Requires a `GOOGLE_PLACES_API_KEY` with Places API (New) enabled.
 8. **Manual add from Google.** Use Text Search (New) to find a place by name and add it as a
    `MANUAL` competitor.
 
-## Vector Storage Decision & Upgrade Path
+## Vector Storage
 
-- **Current decision (SQLite + `ReviewEmbedding`)**: Review vectors are stored in SQLite (`review_embeddings`, `JSON` column) and scanned in-process via [`api/app/services/vector_store.py`](../api/app/services/vector_store.py). At current scale (~3,245 reviews across 30 restaurants), this keeps ACID transactions and `ondelete="CASCADE"` with `reviews`, avoids dual-store sync issues on `db.rollback()`, and requires zero extra Docker services or heavy dependencies.
-- **Upgrade path**:
-  1. **5k–50k reviews (stay on SQLite)**: Store packed `float32` `BLOB`s (or `sqlite-vec`) and use vectorized dot products (`numpy`) to eliminate JSON parsing overhead.
-  2. **100k+ reviews / multi-tenant production**: Migrate from SQLite to **PostgreSQL + `pgvector`** (or a dedicated vector DB such as Qdrant if high-QPS ANN search is needed) behind the existing `vector_store.py` interface without changing routers or frontend code.
+Review vectors and minimal retrieval metadata are stored in Pinecone. SQL remains
+the source of truth for users, restaurants, review content, analyses, sync
+history, competitor selections, and notifications. Pinecone search results are
+hydrated from SQL and stale vectors are ignored when their content hash no
+longer matches. See the [Pinecone architecture and SQL-vector migration guide](pinecone-architecture.md).
 
 ## Manual Testing Guide (Swagger UI & Login)
 
-Note: Restaurant similarity is computed from per-review embeddings (`review_embeddings`), so restaurants without collected reviews fall back to Google review-volume distance.
+Note: Restaurant similarity is computed from Pinecone review vectors, so restaurants without collected reviews or vectors fall back to Google review-volume distance.
 
-1. **Seed data and backfill embeddings** (requires `OPENAI_API_KEY` in `.env`):
+1. **Seed data and backfill embeddings** (requires Pinecone configuration and `OPENAI_API_KEY` for reviews that need new vectors):
    ```bash
    docker compose up -d --build
    docker compose run --rm seed

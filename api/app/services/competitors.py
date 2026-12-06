@@ -191,7 +191,11 @@ def list_manual_candidates(db: Session, restaurant: Restaurant, query: Optional[
 
     if len(results) < limit:
         eligible_ids = [row.id for row in base.with_entities(Restaurant.id).all() if row.id not in seen_ids]
-        if eligible_ids:
+        if (
+            eligible_ids
+            and settings.PINECONE_API_KEY.strip()
+            and settings.PINECONE_INDEX_NAME.strip()
+        ):
             query_vectors = embed_texts([query])
             if query_vectors:
                 matches = search_similar_reviews(
