@@ -79,7 +79,7 @@ flowchart TD
     end
 
     subgraph LLM["Single-Shot LLM Reasoning"]
-        ContextAssembler --> OpenAI["OpenAI ChatCompletion (gpt-4o-mini)<br/>Latency: ~1.5s | Cost: ~$0.002"]
+        ContextAssembler --> OpenAI["LangChain ChatOpenAI (gpt-4o-mini)<br/>Latency: ~1.5s | Cost: ~$0.002"]
         OpenAI --> SchemaValidation["Pydantic Validation (AnalysisResultPayload)"]
     end
 
@@ -112,7 +112,7 @@ The implementation is encapsulated within [api/app/services/analysis.py](file://
 
 - `calculate_global_review_metrics(reviews: List[Review]) -> Dict[str, Any]`: Computes full-distribution ratings, trend flags, and keyword-based aspect ratings.
 - `sample_stratified_reviews(reviews: List[Review], target_limit: int = 45) -> List[Review]`: Deduplicated multi-bracket sampler prioritizing aspect-bearing negative feedback and positive strengths.
-- `analyze_with_openai(restaurant_name: str, reviews: List[Review], model_name: str)`: Single-shot prompt injecting both the deterministic math block and the curated sample.
+- `analyze_with_llm(restaurant_name: str, reviews: List[Review], model_name: str)`: Single-shot prompt injecting both the deterministic math block and the curated sample.
 - `generate_mock_analysis(...)`: Reuses the exact same Stage 1 deterministic metrics, ensuring feature parity even during offline testing or OpenAI outages.
 
 ---
@@ -184,7 +184,7 @@ get_or_run_restaurant_analysis(db, restaurant_id, force_refresh)
   ├── 3. Stage 2 (sample_stratified_reviews): O(N) single-pass bucket partition
   │      ├── Categorize into negative_with_kws, positive_with_kws, mixed
   │      └── Slice top 45 diverse reviews: O(1)
-  ├── 4. Stage 3 (analyze_with_openai): 1 single HTTP request (~2,500 tokens)
+  ├── 4. Stage 3 (analyze_with_llm): 1 single HTTP request (~2,500 tokens)
   └── 5. Persistence: Save analysis record to SQLite (O(1))
 ```
 

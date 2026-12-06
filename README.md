@@ -34,7 +34,7 @@ Market comparison (competitive set and criteria gap): [implemented scope, busine
 
 ```text
 workshop1/
-├── api/                  # FastAPI backend (SQLite, SQLAlchemy, OpenAI review analytics)
+├── api/                  # FastAPI backend (SQLite, SQLAlchemy, LangChain + OpenAI review analytics)
 │   ├── app/              # Application source code
 │   ├── tests/            # API integration tests
 │   ├── Dockerfile        # Container build definition for backend service

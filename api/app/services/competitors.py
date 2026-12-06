@@ -13,12 +13,14 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from pydantic import BaseModel, StrictInt, StrictStr
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models import CompetitorSelection, Restaurant, Review
 from app.services.analysis import ASPECT_ITEMS, ASPECTS_KEYWORDS
+from app.services.llm import build_structured_chain, resolve_chat_model_name
 from app.services.vector_store import (
     embed_texts,
     rank_restaurants_by_embedding_similarity,
@@ -37,6 +39,12 @@ DATA_LIMITATIONS = [
     "Suggestions are not limited to one area yet: every restaurant in the workspace is a candidate.",
     "Competitors without collected reviews are listed but cannot be scored in the gap table.",
 ]
+
+
+class GapExplanationLLMOutput(BaseModel):
+    """Shape the LLM must return for a gap explanation; strict types reject coerced values."""
+    explanation: StrictStr
+    evidence_review_ids: List[StrictInt]
 
 
 class InsufficientDataError(Exception):
@@ -447,11 +455,8 @@ def _llm_explanation(
     candidates: Sequence[Review],
     names: Dict[int, str],
 ) -> Tuple[str, List[Review], str]:
-    """Ask OpenAI for a short, quote-grounded explanation. Raises on any invalid output."""
-    from openai import OpenAI
-
-    client = OpenAI(api_key=settings.OPENAI_API_KEY)
-    model_name = settings.OPENAI_MODEL or "gpt-4o-mini"
+    """Ask the LLM (via LangChain) for a short, quote-grounded explanation. Raises on any invalid output."""
+    model_name = resolve_chat_model_name()
     by_id = {review.id: review for review in candidates}
     quotes = [
         {
@@ -486,20 +491,15 @@ def _llm_explanation(
         'Return {"explanation": "at most 2 short sentences", '
         '"evidence_review_ids": [2 or 3 review_id values from the quotes that support the explanation]}'
     )
-    response = client.chat.completions.create(
-        model=model_name,
-        messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
-        response_format={"type": "json_object"},
-        temperature=0.1,
-    )
-    parsed = json.loads(response.choices[0].message.content)
-    explanation = parsed.get("explanation")
-    evidence_ids = parsed.get("evidence_review_ids")
-    if not isinstance(explanation, str) or not explanation.strip() or len(explanation) > 800:
+    chain = build_structured_chain(system_prompt, GapExplanationLLMOutput, model=model_name, temperature=0.1)
+    parsed: GapExplanationLLMOutput = chain.invoke({"user_prompt": user_prompt})
+    explanation = parsed.explanation
+    evidence_ids = parsed.evidence_review_ids
+    if not explanation.strip() or len(explanation) > 800:
         raise ValueError("Explanation missing or too long")
-    if not isinstance(evidence_ids, list) or not 1 <= len(evidence_ids) <= EVIDENCE_LIMIT:
+    if not 1 <= len(evidence_ids) <= EVIDENCE_LIMIT:
         raise ValueError("Evidence ids missing")
-    if any(not isinstance(review_id, int) or review_id not in by_id for review_id in evidence_ids):
+    if any(review_id not in by_id for review_id in evidence_ids):
         raise ValueError("Evidence ids must come from the provided quotes")
     return explanation.strip(), [by_id[review_id] for review_id in dict.fromkeys(evidence_ids)], model_name
 
@@ -521,7 +521,7 @@ def explain_gap(db: Session, restaurant: Restaurant, aspect: str) -> Dict[str, A
         try:
             explanation, evidence, model_name = _llm_explanation(row, restaurant, candidates, names)
         except Exception as error:
-            logger.error(f"OpenAI gap explanation failed: {error}. Falling back to heuristic explanation.")
+            logger.error(f"LLM gap explanation failed: {error}. Falling back to heuristic explanation.")
             model_name = "heuristic-fallback"
 
     return {

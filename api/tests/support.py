@@ -8,13 +8,17 @@ import os
 from pathlib import Path
 import socket
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
+from typing import Any
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
 
 # Set test configuration BEFORE importing the app. Never read developer keys.
 with patch.dict(os.environ, {
-    "DATABASE_URL": "sqlite://", "OPENAI_API_KEY": "", "GOOGLE_PLACES_API_KEY": "",
+    "DATABASE_URL": "sqlite://", "OPENAI_API_KEY": "", "OPENAI_BASE_URL": "", "GOOGLE_PLACES_API_KEY": "",
     "HUGGINGFACE_API_TOKEN": "",
     "TTS_BASE_URL": "",
     "CORS_ORIGINS": '["http://localhost:5173"]',
@@ -50,6 +54,27 @@ EXPECTED_ANALYSIS = {
 }
 
 
+class RecordingChatModel(BaseChatModel):
+    """LangChain chat model double: forwards each call to a Mock that returns the reply text.
+
+    The Mock receives `messages` as role/content dicts plus any bound kwargs, so tests can
+    inspect prompts, count calls, or set `side_effect` to simulate provider failures.
+    """
+
+    completion: Any
+
+    @property
+    def _llm_type(self) -> str:
+        return "recording-fake"
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
+        content = self.completion(
+            messages=[{"role": message.type, "content": message.content} for message in messages],
+            **kwargs,
+        )
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(content=content))])
+
+
 class BackendTestCase(unittest.TestCase):
     """Every test owns a temporary SQLite file and request-scoped DB sessions."""
 
@@ -73,6 +98,7 @@ class BackendTestCase(unittest.TestCase):
         app.dependency_overrides[get_db] = override_db
         self.resources.enter_context(patch("app.main.engine", self.engine))
         self.resources.enter_context(patch.object(settings, "OPENAI_API_KEY", ""))
+        self.resources.enter_context(patch.object(settings, "OPENAI_BASE_URL", ""))
         self.resources.enter_context(patch.object(settings, "GOOGLE_PLACES_API_KEY", ""))
         self.resources.enter_context(patch.object(settings, "HUGGINGFACE_API_TOKEN", ""))
         self.resources.enter_context(patch.object(settings, "TTS_BASE_URL", ""))
@@ -83,7 +109,9 @@ class BackendTestCase(unittest.TestCase):
             self.unmocked_requests.append("unmocked provider call")
             raise AssertionError("External providers must be mocked in tests")
 
-        self.openai_guard = self.resources.enter_context(patch("openai.OpenAI", side_effect=deny_provider))
+        self.openai_guard = self.resources.enter_context(patch("app.services.llm.ChatOpenAI", side_effect=deny_provider))
+        self.embeddings_guard = self.resources.enter_context(patch("app.services.llm.OpenAIEmbeddings", side_effect=deny_provider))
+        self.resources.enter_context(patch("openai.OpenAI", side_effect=deny_provider))
         self.google_guard = self.resources.enter_context(patch("app.services.sync.httpx.get", side_effect=deny_provider))
         self.hf_guard = self.resources.enter_context(patch("app.services.tts.httpx.post", side_effect=deny_provider))
         original_connect = socket.socket.connect
@@ -169,10 +197,13 @@ class BackendTestCase(unittest.TestCase):
 
     @contextmanager
     def openai_response(self, content=None):
-        """Exercise the real analysis service with a fake SDK response."""
+        """Exercise the real LangChain chains with a fake chat model that replies with `content`."""
         if content is None:
             content = json.dumps(EXPECTED_ANALYSIS)
-        with patch.object(settings, "OPENAI_API_KEY", "test-only-not-a-real-key"), patch("openai.OpenAI") as constructor:
-            completion = constructor.return_value.chat.completions.create
-            completion.return_value = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
+        completion = Mock(return_value=content)
+        with patch.object(settings, "OPENAI_API_KEY", "test-only-not-a-real-key"), \
+                patch("app.services.llm.ChatOpenAI", side_effect=lambda **kwargs: RecordingChatModel(completion=completion)), \
+                patch("app.services.llm.OpenAIEmbeddings") as embeddings:
+            # No embedding provider in these tests: semantic lookups degrade to lexical matching.
+            embeddings.return_value.embed_documents.return_value = []
             yield completion

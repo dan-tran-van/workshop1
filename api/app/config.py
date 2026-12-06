@@ -9,6 +9,8 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "sqlite:///./data.db"
     OPENAI_API_KEY: str = ""
     OPENAI_MODEL: str = "gpt-4o-mini"
+    # Optional OpenAI-compatible endpoint (e.g. a course or company AI gateway). Empty = api.openai.com.
+    OPENAI_BASE_URL: str = ""
     HUGGINGFACE_API_TOKEN: str = ""
     HUGGINGFACE_TTS_MODEL: str = "facebook/mms-tts-eng"
     HUGGINGFACE_TTS_API_URL: str = "https://router.huggingface.co/hf-inference/models"

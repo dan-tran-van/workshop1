@@ -1,0 +1,73 @@
+"""LangChain integration layer: the single place where chat and embedding models are built.
+
+Services never import a provider SDK directly. They ask this module for a chat model, an
+embeddings model, or a ready-made structured-output chain, so the provider can be swapped
+(or faked in tests) without touching business logic.
+"""
+from typing import Any, Dict, Optional, Type, TypeVar
+
+from langchain_core.embeddings import Embeddings
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import SystemMessage
+from langchain_core.output_parsers import PydanticOutputParser
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.runnables import Runnable
+from langchain_openai import ChatOpenAI, OpenAIEmbeddings
+from pydantic import BaseModel
+
+from app.config import settings
+
+DEFAULT_CHAT_MODEL = "gpt-4o-mini"
+
+SchemaT = TypeVar("SchemaT", bound=BaseModel)
+
+
+def resolve_chat_model_name(model: Optional[str] = None) -> str:
+    return model or settings.OPENAI_MODEL or DEFAULT_CHAT_MODEL
+
+
+def _provider_kwargs() -> Dict[str, Any]:
+    """Credentials and endpoint shared by chat and embedding models."""
+    kwargs: Dict[str, Any] = {"api_key": settings.OPENAI_API_KEY}
+    if settings.OPENAI_BASE_URL.strip():
+        kwargs["base_url"] = settings.OPENAI_BASE_URL.strip()
+    return kwargs
+
+
+def get_chat_model(model: Optional[str] = None, temperature: float = 0.2) -> BaseChatModel:
+    """Build the chat model used for analysis and explanations."""
+    return ChatOpenAI(
+        model=resolve_chat_model_name(model),
+        temperature=temperature,
+        **_provider_kwargs(),
+    )
+
+
+def get_embeddings_model(model: str) -> Embeddings:
+    """Build the embeddings model used for semantic review search."""
+    return OpenAIEmbeddings(
+        model=model,
+        # Send raw text as before; token-length checking would download tiktoken files at runtime.
+        check_embedding_ctx_length=False,
+        **_provider_kwargs(),
+    )
+
+
+def build_structured_chain(
+    system_prompt: str,
+    schema: Type[SchemaT],
+    model: Optional[str] = None,
+    temperature: float = 0.2,
+) -> Runnable:
+    """Return `prompt | model (JSON mode) | Pydantic parser`, invoked with {"user_prompt": ...}.
+
+    The parser validates the reply against `schema` and raises on malformed or invalid JSON,
+    so callers keep their heuristic fallback by catching the exception.
+    """
+    prompt = ChatPromptTemplate.from_messages([
+        # A message object is not templated, so braces in the system prompt are kept as-is.
+        SystemMessage(content=system_prompt),
+        ("human", "{user_prompt}"),
+    ])
+    chat_model = get_chat_model(model, temperature).bind(response_format={"type": "json_object"})
+    return prompt | chat_model | PydanticOutputParser(pydantic_object=schema)

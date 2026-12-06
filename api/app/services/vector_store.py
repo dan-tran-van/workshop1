@@ -7,11 +7,11 @@ from dataclasses import dataclass
 from numbers import Real
 from typing import Any, Dict, List, Optional, Sequence
 
-from openai import OpenAI
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models import Restaurant, Review, ReviewEmbedding
+from app.services.llm import get_embeddings_model
 
 logger = logging.getLogger(__name__)
 
@@ -145,7 +145,7 @@ def _unit_normalize(vector: Sequence[float]) -> Optional[List[float]]:
 
 
 def embed_texts(texts: Sequence[str], model: Optional[str] = None) -> List[List[float]]:
-    """Generate embedding vectors via OpenAI; returns [] when unconfigured or on failure."""
+    """Generate embedding vectors via LangChain; returns [] when unconfigured or on failure."""
     if not settings.OPENAI_API_KEY or not texts:
         return []
     cleaned = [text.strip() for text in texts]
@@ -157,10 +157,10 @@ def embed_texts(texts: Sequence[str], model: Optional[str] = None) -> List[List[
         raise ValueError("An embedding model name is required")
 
     try:
-        client = OpenAI(api_key=settings.OPENAI_API_KEY)
-        response = client.embeddings.create(model=model_name, input=cleaned)
-        ordered = sorted(response.data, key=lambda item: item.index)
-        return [_validated_vector(item.embedding) for item in ordered]
+        vectors = get_embeddings_model(model_name).embed_documents(cleaned)
+        if len(vectors) != len(cleaned):
+            raise ValueError(f"Expected {len(cleaned)} embeddings, received {len(vectors)}")
+        return [_validated_vector(vector) for vector in vectors]
     except Exception as exc:
         logger.warning(f"Embedding generation failed for model '{model_name}': {exc}")
         return []
