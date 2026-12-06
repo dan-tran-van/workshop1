@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.models import Restaurant, Review, SyncTarget, SyncRun
 from app.services.notifications import notify_bad_reviews
+from app.services.review_quality import detect_review
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +77,14 @@ def run_sync_for_target(db: Session, target: SyncTarget, sync_run: SyncRun) -> L
             existing_rev = db.query(Review).filter(Review.external_review_id == external_id).first()
             if not existing_rev:
                 pub_time = datetime.fromtimestamp(rev.get("time", int(now.timestamp())), tz=timezone.utc)
+                detection = detect_review(
+                    db,
+                    restaurant_id=restaurant.id,
+                    text=rev.get("text", ""),
+                    external_review_id=external_id,
+                )
+                if detection.decision != "ACCEPT":
+                    continue
                 new_rev = Review(
                     restaurant_id=restaurant.id,
                     external_review_id=external_id,
@@ -86,6 +95,7 @@ def run_sync_for_target(db: Session, target: SyncTarget, sync_run: SyncRun) -> L
                     published_at=pub_time
                 )
                 db.add(new_rev)
+                db.flush()
                 new_google_reviews.append(new_rev)
                 reviews_count += 1
     else:
@@ -132,6 +142,14 @@ def run_sync_for_target(db: Session, target: SyncTarget, sync_run: SyncRun) -> L
             for idx, mr in enumerate(mock_reviews):
                 ext_id = f"{place_id}_mock_{idx+1}"
                 if not db.query(Review).filter(Review.external_review_id == ext_id).first():
+                    detection = detect_review(
+                        db,
+                        restaurant_id=restaurant.id,
+                        text=mr["text"],
+                        external_review_id=ext_id,
+                    )
+                    if detection.decision != "ACCEPT":
+                        continue
                     new_rev = Review(
                         restaurant_id=restaurant.id,
                         external_review_id=ext_id,
@@ -141,6 +159,7 @@ def run_sync_for_target(db: Session, target: SyncTarget, sync_run: SyncRun) -> L
                         published_at=now
                     )
                     db.add(new_rev)
+                    db.flush()
                     reviews_count += 1
 
     target.last_synced_at = datetime.now(timezone.utc)

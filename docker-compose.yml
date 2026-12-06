@@ -23,6 +23,9 @@ services:
       - TTS_MODEL=${TTS_MODEL:-kokoro}
       - TTS_VOICE=${TTS_VOICE:-af_heart}
       - OPENAI_EMBEDDING_MODEL=${OPENAI_EMBEDDING_MODEL:-text-embedding-3-small}
+      - PINECONE_API_KEY=${PINECONE_API_KEY:-}
+      - PINECONE_INDEX_NAME=${PINECONE_INDEX_NAME:-}
+      - PINECONE_NAMESPACE=${PINECONE_NAMESPACE:-review-embeddings}
       - GOOGLE_PLACES_API_KEY=${GOOGLE_PLACES_API_KEY:-}
       - AUTH_SECRET_KEY=${AUTH_SECRET_KEY:-}
       - AUTH_BOOTSTRAP_KEY=${AUTH_BOOTSTRAP_KEY:-}
@@ -81,6 +84,9 @@ services:
       - DATABASE_URL=${DATABASE_URL:-sqlite:///./data.db}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - OPENAI_EMBEDDING_MODEL=${OPENAI_EMBEDDING_MODEL:-text-embedding-3-small}
+      - PINECONE_API_KEY=${PINECONE_API_KEY:-}
+      - PINECONE_INDEX_NAME=${PINECONE_INDEX_NAME:-}
+      - PINECONE_NAMESPACE=${PINECONE_NAMESPACE:-review-embeddings}
     volumes:
       - ./api:/app
       - /app/.venv

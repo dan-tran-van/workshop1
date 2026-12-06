@@ -1,16 +1,20 @@
-"""Database-backed storage and similarity retrieval for review embeddings."""
+"""Pinecone-backed review embeddings and similarity retrieval."""
 
 import hashlib
+import json
 import logging
 import math
 from dataclasses import dataclass
+from functools import lru_cache
 from numbers import Real
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from pinecone import Pinecone
+from sqlalchemy import bindparam, inspect, text as sql_text
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.models import Restaurant, Review, ReviewEmbedding
+from app.models import Restaurant, Review
 from app.services.llm import get_embeddings_model
 
 logger = logging.getLogger(__name__)
@@ -20,6 +24,14 @@ logger = logging.getLogger(__name__)
 class SimilarReview:
     review: Review
     similarity: float
+
+
+@dataclass(frozen=True)
+class StoredReviewVector:
+    review_id: int
+    model: str
+    dimensions: int
+    content_hash: str
 
 
 def _validated_vector(vector: Sequence[Real]) -> List[float]:
@@ -40,8 +52,79 @@ def _validated_vector(vector: Sequence[Real]) -> List[float]:
     return normalized
 
 
-def _content_hash(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+def _content_hash(content: str) -> str:
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+def _model_name(model: Optional[str]) -> str:
+    model_name = (model or settings.OPENAI_EMBEDDING_MODEL).strip()
+    if not model_name:
+        raise ValueError("An embedding model name is required")
+    return model_name
+
+
+@lru_cache(maxsize=4)
+def _cached_index(api_key: str, index_name: str) -> Any:
+    return Pinecone(api_key=api_key).Index(index_name)
+
+
+def _get_index() -> Any:
+    api_key = settings.PINECONE_API_KEY.strip()
+    index_name = settings.PINECONE_INDEX_NAME.strip()
+    if not api_key or not index_name:
+        raise RuntimeError("PINECONE_API_KEY and PINECONE_INDEX_NAME are required for vector operations")
+    return _cached_index(api_key, index_name)
+
+
+def _namespace() -> str:
+    return settings.PINECONE_NAMESPACE.strip()
+
+
+def _vector_id(review_id: int, model: str) -> str:
+    return f"{model}:{review_id}"
+
+
+def _field(value: Any, name: str, default: Any = None) -> Any:
+    if isinstance(value, Mapping):
+        return value.get(name, default)
+    return getattr(value, name, default)
+
+
+def _matches(response: Any) -> List[Any]:
+    return list(_field(response, "matches", []) or [])
+
+
+def _fetched_vectors(index: Any, ids: Sequence[str]) -> Dict[str, Any]:
+    if not ids:
+        return {}
+    response = index.fetch(ids=list(ids), namespace=_namespace())
+    return dict(_field(response, "vectors", {}) or {})
+
+
+def _upsert(
+    index: Any,
+    vectors: Sequence[Tuple[int, int, str, Sequence[Real], str]],
+) -> None:
+    if not vectors:
+        return
+    payload = []
+    dimensions = set()
+    for review_id, restaurant_id, model, raw_vector, content_hash in vectors:
+        vector = _validated_vector(raw_vector)
+        dimensions.add(len(vector))
+        payload.append({
+            "id": _vector_id(review_id, model),
+            "values": vector,
+            "metadata": {
+                "review_id": review_id,
+                "restaurant_id": restaurant_id,
+                "model": model,
+                "content_hash": content_hash,
+            },
+        })
+    if len(dimensions) != 1:
+        raise ValueError("All vectors in a Pinecone index must use the same dimensions")
+    index.upsert(vectors=payload, namespace=_namespace())
 
 
 def store_review_embedding(
@@ -49,40 +132,25 @@ def store_review_embedding(
     review_id: int,
     embedding: Sequence[Real],
     model: str,
-) -> ReviewEmbedding:
-    """Insert or replace a review's vector for a particular embedding model."""
+) -> StoredReviewVector:
+    """Upsert one review vector to Pinecone; review content remains in SQL."""
     vector = _validated_vector(embedding)
-    model_name = model.strip() if isinstance(model, str) else ""
-    if not model_name:
-        raise ValueError("An embedding model name is required")
-
+    model_name = _model_name(model)
     review = db.query(Review).filter(Review.id == review_id).first()
     if review is None:
         raise LookupError(f"Review {review_id} does not exist")
 
-    model_dimensions = (
-        db.query(ReviewEmbedding.dimensions)
-        .filter(ReviewEmbedding.model == model_name)
-        .first()
+    content_hash = _content_hash(review.text)
+    _upsert(
+        _get_index(),
+        [(review.id, review.restaurant_id, model_name, vector, content_hash)],
     )
-    if model_dimensions is not None and model_dimensions[0] != len(vector):
-        raise ValueError("Embedding dimensions must match the dimensions already stored for this model")
-
-    row = (
-        db.query(ReviewEmbedding)
-        .filter(ReviewEmbedding.review_id == review_id, ReviewEmbedding.model == model_name)
-        .first()
+    return StoredReviewVector(
+        review_id=review.id,
+        model=model_name,
+        dimensions=len(vector),
+        content_hash=content_hash,
     )
-    if row is None:
-        row = ReviewEmbedding(review_id=review_id, model=model_name)
-        db.add(row)
-
-    row.embedding = vector
-    row.dimensions = len(vector)
-    row.content_hash = _content_hash(review.text)
-    db.commit()
-    db.refresh(row)
-    return row
 
 
 def search_similar_reviews(
@@ -93,11 +161,9 @@ def search_similar_reviews(
     limit: int = 10,
     min_similarity: Optional[float] = None,
 ) -> List[SimilarReview]:
-    """Return matching stored reviews ranked by cosine similarity, highest first."""
+    """Search Pinecone and hydrate fresh canonical reviews from SQL."""
     query_vector = _validated_vector(query_embedding)
-    model_name = model.strip() if isinstance(model, str) else ""
-    if not model_name:
-        raise ValueError("An embedding model name is required")
+    model_name = _model_name(model)
     if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
         raise ValueError("Limit must be a positive integer")
     if min_similarity is not None and (
@@ -110,59 +176,83 @@ def search_similar_reviews(
     if restaurant_ids is not None and not restaurant_ids:
         return []
 
-    query_norm = math.sqrt(sum(value * value for value in query_vector))
-    rows = (
-        db.query(ReviewEmbedding, Review)
-        .join(Review, Review.id == ReviewEmbedding.review_id)
-        .filter(
-            ReviewEmbedding.model == model_name,
-            ReviewEmbedding.dimensions == len(query_vector),
-        )
-    )
+    filters: Dict[str, Any] = {"model": {"$eq": model_name}}
     if restaurant_ids is not None:
-        rows = rows.filter(Review.restaurant_id.in_(restaurant_ids))
+        filters["restaurant_id"] = {"$in": list(dict.fromkeys(restaurant_ids))}
 
-    matches: List[SimilarReview] = []
-    for stored, review in rows.all():
-        if stored.content_hash != _content_hash(review.text):
+    response = _get_index().query(
+        vector=query_vector,
+        top_k=min(max(limit * 8, limit), 1000),
+        filter=filters,
+        include_metadata=True,
+        include_values=False,
+        namespace=_namespace(),
+    )
+    ranked: List[Tuple[int, int, float, str]] = []
+    for match in _matches(response):
+        metadata = _field(match, "metadata", {}) or {}
+        raw_review_id = _field(metadata, "review_id")
+        raw_restaurant_id = _field(metadata, "restaurant_id")
+        raw_score = _field(match, "score")
+        if raw_review_id is None or raw_restaurant_id is None or raw_score is None:
+            logger.warning("Ignoring Pinecone match without review IDs or similarity score")
             continue
-        vector = _validated_vector(stored.embedding)
-        vector_norm = math.sqrt(sum(value * value for value in vector))
-        score = sum(left * right for left, right in zip(query_vector, vector)) / (query_norm * vector_norm)
-        score = max(-1.0, min(1.0, score))
-        if min_similarity is None or score >= float(min_similarity):
-            matches.append(SimilarReview(review=review, similarity=score))
+        review_id = int(raw_review_id)
+        restaurant_id = int(raw_restaurant_id)
+        score = float(raw_score)
+        if not math.isfinite(score):
+            logger.warning("Ignoring Pinecone match with a non-finite similarity score")
+            continue
+        if min_similarity is not None and score < float(min_similarity):
+            continue
+        ranked.append((
+            review_id,
+            restaurant_id,
+            max(-1.0, min(1.0, score)),
+            str(_field(metadata, "content_hash", "")),
+        ))
 
-    matches.sort(key=lambda match: (-match.similarity, match.review.id))
-    return matches[:limit]
+    if not ranked:
+        return []
 
-
-def _unit_normalize(vector: Sequence[float]) -> Optional[List[float]]:
-    norm = math.sqrt(sum(value * value for value in vector))
-    if norm == 0.0 or not math.isfinite(norm):
-        return None
-    return [value / norm for value in vector]
+    review_ids = list(dict.fromkeys(review_id for review_id, _, _, _ in ranked))
+    reviews = {
+        review.id: review
+        for review in db.query(Review).filter(Review.id.in_(review_ids)).all()
+    }
+    allowed_restaurants = set(restaurant_ids) if restaurant_ids is not None else None
+    results: List[SimilarReview] = []
+    for review_id, stored_restaurant_id, score, stored_hash in ranked:
+        review = reviews.get(review_id)
+        if (
+            review is None
+            or review.restaurant_id != stored_restaurant_id
+            or (allowed_restaurants is not None and review.restaurant_id not in allowed_restaurants)
+            or stored_hash != _content_hash(review.text)
+        ):
+            continue
+        results.append(SimilarReview(review=review, similarity=score))
+        if len(results) >= limit:
+            break
+    return results
 
 
 def embed_texts(texts: Sequence[str], model: Optional[str] = None) -> List[List[float]]:
-    """Generate embedding vectors via LangChain; returns [] when unconfigured or on failure."""
+    """Generate embeddings via LangChain; an unset key or provider failure disables semantic search."""
     if not settings.OPENAI_API_KEY or not texts:
         return []
     cleaned = [text.strip() for text in texts]
-    if any(not text for text in cleaned):
+    if any(not item for item in cleaned):
         raise ValueError("Texts to embed must be non-empty")
 
-    model_name = (model or settings.OPENAI_EMBEDDING_MODEL).strip()
-    if not model_name:
-        raise ValueError("An embedding model name is required")
-
+    model_name = _model_name(model)
     try:
-        vectors = get_embeddings_model(model_name).embed_documents(cleaned)
+        vectors = [_validated_vector(vector) for vector in get_embeddings_model(model_name).embed_documents(cleaned)]
         if len(vectors) != len(cleaned):
-            raise ValueError(f"Expected {len(cleaned)} embeddings, received {len(vectors)}")
-        return [_validated_vector(vector) for vector in vectors]
+            raise ValueError("Embedding provider returned an unexpected number of vectors")
+        return vectors
     except Exception as exc:
-        logger.warning(f"Embedding generation failed for model '{model_name}': {exc}")
+        logger.warning("Embedding generation failed for model '%s': %s", model_name, exc)
         return []
 
 
@@ -172,40 +262,51 @@ def _index_reviews(
     model: Optional[str] = None,
     batch_size: int = 100,
 ) -> int:
-    """Index any unembedded or stale reviews in the given sequence."""
+    """Index reviews missing a current vector in Pinecone."""
     if not settings.OPENAI_API_KEY or not reviews:
         return 0
+    if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
+        raise ValueError("Batch size must be a positive integer")
 
-    model_name = (model or settings.OPENAI_EMBEDDING_MODEL).strip()
-    if not model_name:
-        return 0
+    model_name = _model_name(model)
+    index = _get_index()
+    review_ids = [review.id for review in reviews]
+    existing: Dict[int, Any] = {}
+    for start in range(0, len(review_ids), 1000):
+        chunk_ids = review_ids[start : start + 1000]
+        fetched = _fetched_vectors(index, [_vector_id(review_id, model_name) for review_id in chunk_ids])
+        for review_id in chunk_ids:
+            vector = fetched.get(_vector_id(review_id, model_name))
+            if vector is not None:
+                existing[review_id] = vector
 
-    existing = {
-        row.review_id: row.content_hash
-        for row in db.query(ReviewEmbedding.review_id, ReviewEmbedding.content_hash)
-        .filter(
-            ReviewEmbedding.model == model_name,
-            ReviewEmbedding.review_id.in_([review.id for review in reviews]),
-        )
-        .all()
-    }
     pending = [
         review
         for review in reviews
-        if review.text and review.text.strip() and existing.get(review.id) != _content_hash(review.text)
+        if review.text.strip() and (
+            _field(_field(existing.get(review.id), "metadata", {}) or {}, "content_hash")
+            != _content_hash(review.text)
+            or _field(_field(existing.get(review.id), "metadata", {}) or {}, "restaurant_id")
+            != review.restaurant_id
+        )
     ]
-    if not pending:
-        return 0
-
     stored_count = 0
     for start in range(0, len(pending), batch_size):
         chunk = pending[start : start + batch_size]
         vectors = embed_texts([review.text for review in chunk], model=model_name)
         if len(vectors) != len(chunk):
-            break
-        for review, vector in zip(chunk, vectors):
-            store_review_embedding(db, review.id, vector, model_name)
-            stored_count += 1
+            raise RuntimeError("Embedding generation did not return one vector per review")
+        _upsert(index, [
+            (
+                review.id,
+                review.restaurant_id,
+                model_name,
+                vector,
+                _content_hash(review.text),
+            )
+            for review, vector in zip(chunk, vectors)
+        ])
+        stored_count += len(chunk)
     return stored_count
 
 
@@ -215,12 +316,12 @@ def ensure_review_embeddings(
     model: Optional[str] = None,
     batch_size: int = 100,
 ) -> int:
-    """Index any unembedded or stale reviews for the given review IDs when an API key is set."""
+    """Index missing or stale vectors for the requested reviews when configured."""
     if not settings.OPENAI_API_KEY or not review_ids:
         return 0
     reviews = (
         db.query(Review)
-        .filter(Review.id.in_(review_ids))
+        .filter(Review.id.in_(list(dict.fromkeys(review_ids))))
         .order_by(Review.id.asc())
         .all()
     )
@@ -233,62 +334,16 @@ def ensure_restaurant_embeddings(
     model: Optional[str] = None,
     batch_size: int = 100,
 ) -> int:
-    """Index any unembedded or stale reviews for the given restaurants when an API key is set."""
+    """Index missing or stale vectors for the requested restaurants when configured."""
     if not settings.OPENAI_API_KEY or not restaurant_ids:
         return 0
     reviews = (
         db.query(Review)
-        .filter(Review.restaurant_id.in_(restaurant_ids))
+        .filter(Review.restaurant_id.in_(list(dict.fromkeys(restaurant_ids))))
         .order_by(Review.id.asc())
         .all()
     )
     return _index_reviews(db, reviews, model=model, batch_size=batch_size)
-
-
-def compute_restaurant_centroids(
-    db: Session,
-    restaurant_ids: Sequence[int],
-    model: Optional[str] = None,
-) -> Dict[int, List[float]]:
-    """Compute a unit-normalized centroid vector per restaurant from its fresh review embeddings."""
-    if not restaurant_ids:
-        return {}
-    model_name = (model or settings.OPENAI_EMBEDDING_MODEL).strip()
-    if not model_name:
-        return {}
-
-    rows = (
-        db.query(Review.restaurant_id, Review.text, ReviewEmbedding.embedding, ReviewEmbedding.content_hash)
-        .join(Review, Review.id == ReviewEmbedding.review_id)
-        .filter(
-            Review.restaurant_id.in_(restaurant_ids),
-            ReviewEmbedding.model == model_name,
-        )
-        .all()
-    )
-
-    accumulators: Dict[int, List[float]] = {}
-    dimensions: Dict[int, int] = {}
-    for restaurant_id, text, raw_embedding, content_hash in rows:
-        if content_hash != _content_hash(text):
-            continue
-        unit_vec = _unit_normalize(_validated_vector(raw_embedding))
-        if unit_vec is None:
-            continue
-        if restaurant_id not in accumulators:
-            accumulators[restaurant_id] = list(unit_vec)
-            dimensions[restaurant_id] = len(unit_vec)
-        elif dimensions[restaurant_id] == len(unit_vec):
-            acc = accumulators[restaurant_id]
-            for idx, value in enumerate(unit_vec):
-                acc[idx] += value
-
-    centroids: Dict[int, List[float]] = {}
-    for restaurant_id, summed in accumulators.items():
-        centroid = _unit_normalize(summed)
-        if centroid is not None:
-            centroids[restaurant_id] = centroid
-    return centroids
 
 
 def rank_restaurants_by_embedding_similarity(
@@ -297,24 +352,102 @@ def rank_restaurants_by_embedding_similarity(
     candidate_ids: Sequence[int],
     model: Optional[str] = None,
 ) -> Dict[int, float]:
-    """Return cosine similarity scores between source_restaurant_id and candidates with embeddings."""
+    """Rank candidates by mean best-match cosine similarity to source reviews."""
     unique_candidates = [cid for cid in dict.fromkeys(candidate_ids) if cid != source_restaurant_id]
-    if not unique_candidates:
+    if (
+        not unique_candidates
+        or not settings.PINECONE_API_KEY.strip()
+        or not settings.PINECONE_INDEX_NAME.strip()
+    ):
         return {}
 
-    centroids = compute_restaurant_centroids(db, [source_restaurant_id, *unique_candidates], model=model)
-    source_centroid = centroids.get(source_restaurant_id)
-    if source_centroid is None:
+    model_name = _model_name(model)
+    source_reviews = (
+        db.query(Review)
+        .filter(Review.restaurant_id == source_restaurant_id)
+        .order_by(Review.id.asc())
+        .all()
+    )
+    if not source_reviews:
         return {}
 
-    scores: Dict[int, float] = {}
-    for candidate_id in unique_candidates:
-        candidate_centroid = centroids.get(candidate_id)
-        if candidate_centroid is None or len(candidate_centroid) != len(source_centroid):
+    index = _get_index()
+    fetched = _fetched_vectors(
+        index,
+        [_vector_id(review.id, model_name) for review in source_reviews],
+    )
+    source_vectors: List[List[float]] = []
+    for review in source_reviews:
+        record = fetched.get(_vector_id(review.id, model_name))
+        metadata = _field(record, "metadata", {}) or {}
+        if record is None or _field(metadata, "content_hash") != _content_hash(review.text):
             continue
-        score = sum(left * right for left, right in zip(source_centroid, candidate_centroid))
-        scores[candidate_id] = max(-1.0, min(1.0, score))
-    return scores
+        source_vectors.append(_validated_vector(_field(record, "values", [])))
+    if not source_vectors:
+        return {}
+
+    score_totals: Dict[int, float] = {candidate_id: 0.0 for candidate_id in unique_candidates}
+    matched_candidates = set()
+    for vector in source_vectors:
+        response = index.query(
+            vector=vector,
+            top_k=1000,
+            filter={
+                "model": {"$eq": model_name},
+                "restaurant_id": {"$in": unique_candidates},
+            },
+            include_metadata=True,
+            include_values=False,
+            namespace=_namespace(),
+        )
+        matches_by_review: Dict[int, Tuple[int, float, str]] = {}
+        for match in _matches(response):
+            metadata = _field(match, "metadata", {}) or {}
+            review_id = _field(metadata, "review_id")
+            restaurant_id = _field(metadata, "restaurant_id")
+            score = _field(match, "score")
+            if review_id is None or restaurant_id is None or score is None:
+                continue
+            numeric_score = float(score)
+            if not math.isfinite(numeric_score):
+                continue
+            matches_by_review[int(review_id)] = (
+                int(restaurant_id),
+                numeric_score,
+                str(_field(metadata, "content_hash", "")),
+            )
+
+        if not matches_by_review:
+            continue
+        candidate_reviews = {
+            review.id: review
+            for review in db.query(Review)
+            .filter(Review.id.in_(list(matches_by_review)))
+            .all()
+        }
+        best_by_restaurant: Dict[int, float] = {}
+        for review_id, (restaurant_id, score, stored_hash) in matches_by_review.items():
+            review = candidate_reviews.get(review_id)
+            if (
+                review is None
+                or review.restaurant_id != restaurant_id
+                or restaurant_id not in score_totals
+                or stored_hash != _content_hash(review.text)
+            ):
+                continue
+            best_by_restaurant[restaurant_id] = max(
+                best_by_restaurant.get(restaurant_id, -1.0),
+                score,
+            )
+        for candidate_id, score in best_by_restaurant.items():
+            score_totals[candidate_id] += score
+            matched_candidates.add(candidate_id)
+
+    return {
+        candidate_id: max(-1.0, min(1.0, total / len(source_vectors)))
+        for candidate_id, total in score_totals.items()
+        if candidate_id in matched_candidates
+    }
 
 
 def search_reviews(
@@ -325,25 +458,19 @@ def search_reviews(
     min_similarity: Optional[float] = None,
     model: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Search reviews semantically via embeddings, falling back to SQL ILIKE when unavailable."""
+    """Search Pinecone when configured, otherwise use SQL keyword matching."""
     cleaned = query.strip()
     if not cleaned:
         raise ValueError("Search query must be non-empty")
-
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise ValueError("Limit must be a positive integer")
     if restaurant_ids is not None and not restaurant_ids:
         return {"query": cleaned, "mode": "semantic", "model": None, "results": []}
 
-    model_name = (model or settings.OPENAI_EMBEDDING_MODEL).strip()
-    query_vectors = embed_texts([cleaned], model=model_name) if model_name else []
-
-    if query_vectors:
-        has_embeddings_query = db.query(ReviewEmbedding.id).join(
-            Review, Review.id == ReviewEmbedding.review_id
-        ).filter(ReviewEmbedding.model == model_name)
-        if restaurant_ids is not None:
-            has_embeddings_query = has_embeddings_query.filter(Review.restaurant_id.in_(restaurant_ids))
-
-        if has_embeddings_query.first() is not None:
+    model_name = _model_name(model)
+    if settings.PINECONE_API_KEY.strip() and settings.PINECONE_INDEX_NAME.strip():
+        query_vectors = embed_texts([cleaned], model=model_name)
+        if query_vectors:
             matches = search_similar_reviews(
                 db,
                 query_vectors[0],
@@ -358,27 +485,28 @@ def search_reviews(
                 .filter(Restaurant.id.in_([match.review.restaurant_id for match in matches]))
                 .all()
             } if matches else {}
-            return {
-                "query": cleaned,
-                "mode": "semantic",
-                "model": model_name,
-                "results": [
-                    {
-                        "id": match.review.id,
-                        "restaurant_id": match.review.restaurant_id,
-                        "restaurant_name": restaurant_names.get(match.review.restaurant_id, ""),
-                        "author_name": match.review.author_name,
-                        "author_uri": match.review.author_uri,
-                        "rating": match.review.rating,
-                        "text": match.review.text,
-                        "published_at": match.review.published_at,
-                        "external_review_id": match.review.external_review_id,
-                        "similarity": round(match.similarity, 4),
-                        "match_type": "semantic",
-                    }
-                    for match in matches
-                ],
-            }
+            if matches:
+                return {
+                    "query": cleaned,
+                    "mode": "semantic",
+                    "model": model_name,
+                    "results": [
+                        {
+                            "id": match.review.id,
+                            "restaurant_id": match.review.restaurant_id,
+                            "restaurant_name": restaurant_names.get(match.review.restaurant_id, ""),
+                            "author_name": match.review.author_name,
+                            "author_uri": match.review.author_uri,
+                            "rating": match.review.rating,
+                            "text": match.review.text,
+                            "published_at": match.review.published_at,
+                            "external_review_id": match.review.external_review_id,
+                            "similarity": round(match.similarity, 4),
+                            "match_type": "semantic",
+                        }
+                        for match in matches
+                    ],
+                }
 
     keyword_query = (
         db.query(Review, Restaurant.name)
@@ -410,3 +538,122 @@ def search_reviews(
             for review, restaurant_name in rows
         ],
     }
+
+
+def migrate_legacy_sql_embeddings(
+    db: Session,
+    review_ids: Optional[Sequence[int]] = None,
+    model: Optional[str] = None,
+    batch_size: int = 100,
+) -> int:
+    """Copy current vectors from the legacy SQL table to Pinecone without re-embedding."""
+    if not inspect(db.get_bind()).has_table("review_embeddings"):
+        return 0
+    if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
+        raise ValueError("Batch size must be a positive integer")
+
+    index = _get_index()
+    statement = sql_text(
+        "SELECT review_id, model, embedding, content_hash FROM review_embeddings"
+    )
+    if review_ids is not None:
+        ids = list(dict.fromkeys(review_ids))
+        if not ids:
+            return 0
+        statement = sql_text(
+            "SELECT review_id, model, embedding, content_hash "
+            "FROM review_embeddings WHERE review_id IN :review_ids"
+        ).bindparams(bindparam("review_ids", expanding=True))
+        rows = db.execute(statement, {"review_ids": ids}).all()
+    else:
+        rows = db.execute(statement).all()
+
+    transferred = 0
+    for start in range(0, len(rows), batch_size):
+        chunk = rows[start : start + batch_size]
+        if model is not None:
+            chunk = [row for row in chunk if row.model == model]
+        if not chunk:
+            continue
+        fetched = _fetched_vectors(
+            index,
+            [_vector_id(row.review_id, row.model) for row in chunk],
+        )
+        current_reviews = {
+            review.id: review
+            for review in db.query(Review)
+            .filter(Review.id.in_([row.review_id for row in chunk]))
+            .all()
+        }
+        vectors: List[Tuple[int, int, str, Sequence[Real], str]] = []
+        for row in chunk:
+            review = current_reviews.get(row.review_id)
+            if review is None or row.content_hash != _content_hash(review.text):
+                continue
+            old_vector = fetched.get(_vector_id(row.review_id, row.model))
+            old_metadata = _field(old_vector, "metadata", {}) or {}
+            if (
+                _field(old_metadata, "content_hash") == row.content_hash
+                and _field(old_metadata, "restaurant_id") == review.restaurant_id
+            ):
+                continue
+            raw_embedding = row.embedding
+            if isinstance(raw_embedding, (str, bytes)):
+                raw_embedding = json.loads(raw_embedding)
+            vectors.append((
+                review.id,
+                review.restaurant_id,
+                row.model,
+                _validated_vector(raw_embedding),
+                row.content_hash,
+            ))
+        for vector_start in range(0, len(vectors), batch_size):
+            vector_chunk = vectors[vector_start : vector_start + batch_size]
+            _upsert(index, vector_chunk)
+            transferred += len(vector_chunk)
+    return transferred
+
+
+def drop_legacy_sql_embedding_table(db: Session, model: Optional[str] = None) -> bool:
+    """Drop the legacy SQL vector table only after Pinecone coverage is verified."""
+    if not inspect(db.get_bind()).has_table("review_embeddings"):
+        return False
+
+    model_name = _model_name(model)
+    reviews = (
+        db.query(Review)
+        .order_by(Review.id.asc())
+        .all()
+    )
+    index = _get_index()
+    missing_ids: List[int] = []
+    for start in range(0, len(reviews), 1000):
+        chunk = reviews[start : start + 1000]
+        fetched = _fetched_vectors(
+            index,
+            [
+                _vector_id(review.id, model_name)
+                for review in chunk
+                if review.text.strip()
+            ],
+        )
+        for review in chunk:
+            if not review.text.strip():
+                continue
+            vector = fetched.get(_vector_id(review.id, model_name))
+            metadata = _field(vector, "metadata", {}) or {}
+            if (
+                _field(metadata, "content_hash") != _content_hash(review.text)
+                or _field(metadata, "restaurant_id") != review.restaurant_id
+            ):
+                missing_ids.append(review.id)
+
+    if missing_ids:
+        raise RuntimeError(
+            f"Cannot drop review_embeddings: {len(missing_ids)} current review vector(s) "
+            "are missing or stale in Pinecone. Run a full backfill and retry."
+        )
+
+    db.execute(sql_text("DROP TABLE review_embeddings"))
+    db.commit()
+    return True

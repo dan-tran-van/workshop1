@@ -100,6 +100,23 @@ class ReviewCreate(ReviewBase):
     restaurant_id: Optional[int] = None
 
 
+class ReviewDetectionRequest(BaseModel):
+    restaurant_id: Optional[int] = None
+    author_name: str = "Anonymous"
+    rating: float = Field(..., ge=1.0, le=5.0)
+    text: str = Field(..., min_length=1)
+    external_review_id: Optional[str] = None
+
+
+class ReviewDetectionResponse(BaseModel):
+    decision: Literal["ACCEPT", "DUPLICATE", "SPAM"]
+    is_duplicate: bool
+    is_spam: bool
+    confidence: float
+    reasons: List[str] = Field(default_factory=list)
+    matched_review_id: Optional[int] = None
+
+
 class ReviewResponse(ReviewBase):
     id: int
     restaurant_id: int

@@ -1,13 +1,14 @@
 # Restaurant Review Insights — API Backend
 
-A FastAPI backend powered by SQLite (and SQLAlchemy) providing restaurant review collection, sync jobs, and AI-powered actionable improvement suggestions.
+A FastAPI backend powered by SQLite (and SQLAlchemy) for transactional restaurant data, with Pinecone for review-vector storage and AI-powered actionable improvement suggestions.
 
 ---
 
 ## Features
 
 - **Restaurant & Review Management**: List, search, and view detailed restaurant profiles with Google reviews.
-- **Review Vector Store**: Persist generated review embeddings in the application database and retrieve reviews or rank restaurants by cosine similarity, optionally limited to specific restaurants. Retrieval and centroid computation ignore embeddings when their source review text has changed (`content_hash`). Similarity scans matching stored vectors in-process; no external vector database or ANN index is required. Use `backfill_embeddings.py` (or `docker compose run --rm backfill-embeddings`) to bulk-index existing reviews.
+- **Review Vector Store**: Store review embeddings and minimal filter metadata in Pinecone. SQL remains the source of truth for users, restaurants, reviews, analysis, sync, and notifications; search results are hydrated from SQL and stale vectors are ignored using `content_hash`. Semantic review search and competitor matching use Pinecone, with keyword/review-volume fallbacks when vector search is not configured. See the [storage architecture and migration guide](../docs/pinecone-architecture.md).
+- **Review Ingestion Quality**: Manual and provider sync ingestion detects exact external-ID duplicates, normalized/fuzzy content duplicates, and heuristic spam before a review is committed. `POST /reviews/detect` (or `POST /restaurants/{id}/reviews/detect`) provides an optional on-demand classification without persisting the sample. See [the ingestion algorithm and trade-off analysis](../docs/review-spam-detection.md).
 - **AI Review Intelligence**:
   - Overall sentiment & rating trend estimation.
   - Aspect breakdown across 6 core aspects: `food`, `service`, `wait_time`, `hygiene`, `ambience`, `price` (bilingual English + Vietnamese keyword detection).
@@ -37,9 +38,9 @@ A FastAPI backend powered by SQLite (and SQLAlchemy) providing restaurant review
 Core Tables:
 - restaurants (id, google_place_id, name, address, google_rating, user_rating_count, last_synced_at, updated_at)
 - reviews     (id, restaurant_id, external_review_id, author_name, author_uri, rating, text, published_at)
-- review_embeddings (id, review_id, model, dimensions, embedding, content_hash, created_at, updated_at) — unique per (review_id, model)
 - analyses    (id, restaurant_id, overall_sentiment, result_json, review_count, last_review_at, model, created_at)
 - analysis_runs (id, user_id, analysis_id, created_at) — authenticated analysis requests, including cache hits
+- competitor_selections (id, restaurant_id, competitor_id, status, created_by_user_id, created_at, updated_at)
 
 Sync Tables:
 - sync_targets (id, target_type, value, language_code, is_active, last_synced_at)
@@ -110,11 +111,16 @@ Key variables:
 - `OPENAI_API_KEY`: Your OpenAI API key (falls back to heuristic analysis if omitted)
 - `OPENAI_MODEL`: `gpt-4o-mini`
 - `OPENAI_EMBEDDING_MODEL`: `text-embedding-3-small`
+- `PINECONE_API_KEY`: Pinecone API key (optional; required for semantic vector search)
+- `PINECONE_INDEX_NAME`: Existing Pinecone index configured for the embedding dimension and cosine similarity
+- `PINECONE_NAMESPACE`: Namespace for review vectors (`review-embeddings` by default)
 - `GOOGLE_PLACES_API_KEY`: Google Places API Key (optional)
 - `AUTH_SECRET_KEY`: stable random signing key for access tokens; set this in deployments so restarts do not invalidate sessions.
 - `AUTH_BOOTSTRAP_KEY`: one-time key required to create the first administrator. Set a unique value before opening the app, then use it once on the initial setup screen.
 - `BAD_REVIEW_NOTIFICATIONS_ENABLED`: `true` by default; set `false` to stop recording bad review notifications.
 - `BAD_REVIEW_RATING_THRESHOLD`: `2.0` by default; new Google reviews rated at or below this value create a notification.
+- `REVIEW_DUPLICATE_SIMILARITY_THRESHOLD`: `0.92` by default for fuzzy normalized-text duplicate detection.
+- `REVIEW_SPAM_SCORE_THRESHOLD`: `0.65` by default for weighted heuristic spam classification.
 
 The first account is provisioned through the one-time `/auth/bootstrap` endpoint; public self-registration is disabled. Choose a password of at least 12 characters. Administrators can create and deactivate accounts and assign restaurant IDs to owners from the **User access** screen. Use unique, private keys in deployed environments.
 
@@ -152,7 +158,7 @@ Populate the database with sample restaurants and reviews:
 python seed.py
 ```
 
-Optionally backfill review embeddings for semantic competitor lookup (requires `OPENAI_API_KEY`):
+Optionally migrate old SQL embeddings and backfill review vectors to Pinecone (requires Pinecone configuration; `OPENAI_API_KEY` is also needed to embed reviews not already represented by a fresh SQL vector):
 
 ```bash
 # Local virtualenv (all restaurants):
@@ -162,6 +168,9 @@ python backfill_embeddings.py
 docker compose run --rm backfill-embeddings
 docker compose run --rm backfill-embeddings --restaurant-id 1
 docker compose run --rm backfill-embeddings --review-id 10 --review-id 11
+
+# After migrating all reviews, verify Pinecone coverage and remove the legacy SQL vector table:
+docker compose run --rm backfill-embeddings --drop-sql-table
 ```
 
 #### 4. Run the Development Server

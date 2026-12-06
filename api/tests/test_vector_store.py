@@ -1,16 +1,23 @@
 import sys
 import unittest
+import hashlib
+import json
 from pathlib import Path
 from unittest.mock import patch
+
+from sqlalchemy import text
 
 # Support invocation both from the repository root and from api/.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tests.support import BackendTestCase, settings
-from app.models import Review, ReviewEmbedding
+from app.database import Base
+from app.models import Review
 from backfill_embeddings import backfill_embeddings
 from app.services.vector_store import (
     ensure_restaurant_embeddings,
+    drop_legacy_sql_embedding_table,
+    migrate_legacy_sql_embeddings,
     rank_restaurants_by_embedding_similarity,
     search_similar_reviews,
     store_review_embedding,
@@ -20,8 +27,12 @@ from app.services.vector_store import (
 class VectorStoreTestCase(BackendTestCase):
     def setUp(self) -> None:
         super().setUp()
+        self.pinecone = self.fake_pinecone
         self.restaurant_a = self.restaurant(google_place_id="vector-place-a", name="Place A")
         self.restaurant_b = self.restaurant(google_place_id="vector-place-b", name="Place B")
+
+    def test_sql_schema_does_not_create_vector_embedding_table(self) -> None:
+        self.assertNotIn("review_embeddings", Base.metadata.tables)
 
     def test_upsert_and_cosine_retrieval_are_persisted_and_ranked(self) -> None:
         first = self.review(self.restaurant_a["id"], text="Great food")
@@ -33,7 +44,7 @@ class VectorStoreTestCase(BackendTestCase):
         store_review_embedding(self.db, second["id"], [0, 1], "test-model")
         store_review_embedding(self.db, unrelated["id"], [1, 0], "another-model")
 
-        self.assertEqual(self.db.query(ReviewEmbedding).count(), 3)
+        self.assertEqual(len(self.pinecone.vectors), 3)
         self.assertEqual(stored.dimensions, 2)
         results = search_similar_reviews(self.db, [1, 0], "test-model", limit=5)
 
@@ -60,6 +71,36 @@ class VectorStoreTestCase(BackendTestCase):
         results = search_similar_reviews(self.db, [1, 0], "test-model", restaurant_ids=[self.restaurant_a["id"]])
         self.assertEqual(results, [])
 
+    def test_reindex_repairs_stale_restaurant_metadata_before_scoped_search(self) -> None:
+        moved = self.review(self.restaurant_a["id"], text="Moved review")
+        store_review_embedding(self.db, moved["id"], [1, 0], "test-model")
+        self.db.query(Review).filter_by(id=moved["id"]).update(
+            {"restaurant_id": self.restaurant_b["id"]}
+        )
+        self.db.commit()
+
+        self.assertEqual(
+            search_similar_reviews(
+                self.db, [1, 0], "test-model", restaurant_ids=[self.restaurant_a["id"]]
+            ),
+            [],
+        )
+        with patch.object(settings, "OPENAI_API_KEY", "test-key"), patch(
+            "app.services.vector_store.embed_texts",
+            return_value=[[1, 0]],
+        ):
+            self.assertEqual(
+                ensure_restaurant_embeddings(
+                    self.db, [self.restaurant_b["id"]], model="test-model"
+                ),
+                1,
+            )
+
+        results = search_similar_reviews(
+            self.db, [1, 0], "test-model", restaurant_ids=[self.restaurant_b["id"]]
+        )
+        self.assertEqual([item.review.id for item in results], [moved["id"]])
+
     def test_invalid_vectors_and_search_arguments_are_rejected(self) -> None:
         review = self.review(self.restaurant_a["id"])
         for vector in ([], [0.0, 0.0], [1.0, float("nan")], [True, 1.0]):
@@ -80,7 +121,7 @@ class VectorStoreTestCase(BackendTestCase):
         c = self.restaurant(google_place_id="vector-place-c", name="Place C")
         r3 = self.review(c["id"], text="Sweet pastries")
 
-        # Without API key, ensure_restaurant_embeddings is a safe no-op.
+        # Without an OpenAI key, ensure_restaurant_embeddings is a safe no-op.
         with patch.object(settings, "OPENAI_API_KEY", ""):
             self.assertEqual(ensure_restaurant_embeddings(self.db, [self.restaurant_a["id"]]), 0)
 
@@ -118,7 +159,7 @@ class VectorStoreTestCase(BackendTestCase):
         rev_a = self.review(self.restaurant_a["id"], text="Crispy duck")
         rev_b = self.review(self.restaurant_b["id"], text="Matcha latte")
 
-        with patch.object(settings, "OPENAI_API_KEY", ""):
+        with patch.object(settings, "PINECONE_API_KEY", ""):
             with self.assertRaises(RuntimeError):
                 backfill_embeddings(self.db)
 
@@ -128,7 +169,7 @@ class VectorStoreTestCase(BackendTestCase):
             return_value=[[1.0, 0.0]],
         ):
             self.assertEqual(backfill_embeddings(self.db, review_ids=[rev_a["id"]], model="test-model"), 1)
-        self.assertEqual(self.db.query(ReviewEmbedding).count(), 1)
+        self.assertEqual(len(self.pinecone.vectors), 1)
 
         # Backfill a restaurant + review ID together (already-indexed review is skipped).
         with patch.object(settings, "OPENAI_API_KEY", "test-key"), patch(
@@ -144,7 +185,78 @@ class VectorStoreTestCase(BackendTestCase):
                 ),
                 1,
             )
-        self.assertEqual(self.db.query(ReviewEmbedding).count(), 2)
+        self.assertEqual(len(self.pinecone.vectors), 2)
+
+    def test_legacy_sql_vectors_are_migrated_without_copying_review_text(self) -> None:
+        review = self.review(self.restaurant_a["id"], text="Legacy review")
+        vector = [0.6, 0.8]
+        content_hash = hashlib.sha256(b"Legacy review").hexdigest()
+        self.db.execute(text(
+            "CREATE TABLE review_embeddings "
+            "(review_id INTEGER, model TEXT, embedding JSON, content_hash TEXT)"
+        ))
+        self.db.execute(
+            text(
+                "INSERT INTO review_embeddings (review_id, model, embedding, content_hash) "
+                "VALUES (:review_id, :model, :embedding, :content_hash)"
+            ),
+            {
+                "review_id": review["id"],
+                "model": "test-model",
+                "embedding": json.dumps(vector),
+                "content_hash": content_hash,
+            },
+        )
+        self.db.commit()
+
+        self.assertEqual(migrate_legacy_sql_embeddings(self.db), 1)
+        stored = self.pinecone.vectors["test-model:%s" % review["id"]]
+        self.assertEqual(stored["values"], vector)
+        self.assertEqual(
+            set(stored["metadata"]),
+            {"review_id", "restaurant_id", "model", "content_hash"},
+        )
+        self.assertNotIn("text", stored["metadata"])
+
+    def test_legacy_migration_skips_stale_content_and_is_idempotent(self) -> None:
+        review = self.review(self.restaurant_a["id"], text="Updated text")
+        stale_hash = hashlib.sha256(b"Old text").hexdigest()
+        self.db.execute(text(
+            "CREATE TABLE review_embeddings "
+            "(review_id INTEGER, model TEXT, embedding JSON, content_hash TEXT)"
+        ))
+        self.db.execute(
+            text(
+                "INSERT INTO review_embeddings (review_id, model, embedding, content_hash) "
+                "VALUES (:review_id, :model, :embedding, :content_hash)"
+            ),
+            {
+                "review_id": review["id"],
+                "model": "test-model",
+                "embedding": json.dumps([1.0, 0.0]),
+                "content_hash": stale_hash,
+            },
+        )
+        self.db.commit()
+
+        self.assertEqual(migrate_legacy_sql_embeddings(self.db), 0)
+        self.assertEqual(self.pinecone.vectors, {})
+
+    def test_legacy_sql_table_is_dropped_only_after_pinecone_coverage(self) -> None:
+        review = self.review(self.restaurant_a["id"], text="Ready for migration")
+        self.db.execute(text(
+            "CREATE TABLE review_embeddings "
+            "(review_id INTEGER, model TEXT, embedding JSON, content_hash TEXT)"
+        ))
+        self.db.commit()
+
+        with self.assertRaises(RuntimeError):
+            drop_legacy_sql_embedding_table(self.db)
+        self.assertTrue(self.db.get_bind().dialect.has_table(self.db.connection(), "review_embeddings"))
+
+        store_review_embedding(self.db, review["id"], [1.0, 0.0], settings.OPENAI_EMBEDDING_MODEL)
+        self.assertTrue(drop_legacy_sql_embedding_table(self.db))
+        self.assertFalse(self.db.get_bind().dialect.has_table(self.db.connection(), "review_embeddings"))
 
 
 class ReviewSearchApiTestCase(BackendTestCase):
@@ -188,6 +300,16 @@ class ReviewSearchApiTestCase(BackendTestCase):
         self.assertEqual([item["id"] for item in body["results"]], [self.rev_cold["id"]])
         self.assertEqual(body["results"][0]["match_type"], "keyword")
         self.assertIsNone(body["results"][0]["similarity"])
+
+    def test_search_does_not_embed_when_pinecone_is_not_configured(self) -> None:
+        with patch.object(settings, "OPENAI_API_KEY", "test-key"), patch.object(
+            settings, "PINECONE_API_KEY", ""
+        ), patch("app.services.vector_store.embed_texts") as embed:
+            response = self.client.get("/reviews/search", params={"q": "stone cold"})
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["mode"], "keyword_fallback")
+        embed.assert_not_called()
 
     def test_owner_search_is_scoped_to_assigned_restaurants(self) -> None:
         create_res = self.client.post(

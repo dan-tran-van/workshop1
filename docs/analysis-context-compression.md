@@ -145,7 +145,7 @@ Reviews in the database come from multiple geographic domains:
      - **Binary & Image Bloat:** Adds ~200MB to Docker images and requires native C++ runtime bindings.
 
 3. **Option C: Ingestion-Time Async Vector Embedding Pipeline**
-   - Embed reviews asynchronously during Google Places sync (`sync.py`) or background worker, storing vectors in SQLite (`sqlite-vec`).
+   - Embed reviews asynchronously during Google Places sync (`sync.py`) or a background worker, storing vectors in Pinecone and keeping review content in SQL.
    - **Pros:** Retains fast on-demand analysis ($O(1)$ read) while supporting 50+ languages automatically.
    - **Cons:** Requires schema migrations, vector extension compilation, and complex background worker architecture.
 
