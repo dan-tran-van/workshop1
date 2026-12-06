@@ -120,9 +120,9 @@ class TestBackendAcceptance(BackendTestCase):
 
     def test_be_09_p0_reviews_newest_published_first(self) -> None:
         restaurant = self.restaurant()
-        old = self.review(restaurant["id"], published_at="2020-01-01T00:00:00Z")
-        new = self.review(restaurant["id"], published_at="2020-01-03T00:00:00Z")
-        middle = self.review(restaurant["id"], published_at="2020-01-02T00:00:00Z")
+        old = self.review(restaurant["id"], text="Older visit with a quiet dining room", published_at="2020-01-01T00:00:00Z")
+        new = self.review(restaurant["id"], text="Newest visit enjoyed the seasonal menu", published_at="2020-01-03T00:00:00Z")
+        middle = self.review(restaurant["id"], text="Midweek meal had attentive service", published_at="2020-01-02T00:00:00Z")
         response = self.client.get(f'/restaurants/{restaurant["id"]}/reviews')
         self.assertEqual(response.status_code, 200)
         self.assertEqual([row["id"] for row in response.json()], [new["id"], middle["id"], old["id"]])
@@ -221,7 +221,12 @@ class TestBackendAcceptance(BackendTestCase):
         self.review(restaurant["id"])
         with self.openai_response() as completion:
             first = self.client.post(f'/restaurants/{restaurant["id"]}/analyze').json()
-            self.review(restaurant["id"], published_at="2019-01-01T00:00:00Z", rating=1.0)
+            self.review(
+                restaurant["id"],
+                text="Backdated visit had cold food and a long wait",
+                published_at="2019-01-01T00:00:00Z",
+                rating=1.0,
+            )
             response = self.client.post(f'/restaurants/{restaurant["id"]}/analyze')
             self.assertEqual(response.status_code, 200)
             self.assertEqual(self.client.get("/restaurants").json()[0]["review_count"], 2)
@@ -529,6 +534,66 @@ class TestIntegrationSupport(BackendTestCase):
         review = self.db.query(Review).one()
         self.assertEqual(review.author_name, "Provider Guest")
         self.assertEqual(review.rating, 4.0)
+
+    def test_manual_review_rejects_normalized_duplicate_and_spam(self) -> None:
+        restaurant = self.restaurant()
+        first = self.review(
+            restaurant["id"],
+            text="Fresh food! Friendly staff.",
+            external_review_id="review-original",
+        )
+        duplicate = self.client.post(
+            f'/restaurants/{restaurant["id"]}/reviews',
+            json=self.review_payload(
+                restaurant["id"],
+                text="Fresh food friendly staff",
+                external_review_id="review-copy",
+            ),
+        )
+        spam = self.client.post(
+            f'/restaurants/{restaurant["id"]}/reviews',
+            json=self.review_payload(
+                restaurant["id"],
+                text="BUY NOW!!! https://spam.example",
+                external_review_id="review-spam",
+            ),
+        )
+        detection = self.client.post(
+            "/reviews/detect",
+            json={
+                "restaurant_id": restaurant["id"],
+                "author_name": "Guest",
+                "rating": 1.0,
+                "text": "BUY NOW!!! https://spam.example",
+                "external_review_id": "not-ingested",
+            },
+        )
+        self.assertEqual(first["text"], "Fresh food! Friendly staff.")
+        self.assertEqual(duplicate.status_code, 409, duplicate.text)
+        self.assertEqual(spam.status_code, 422, spam.text)
+        self.assertEqual(detection.status_code, 200, detection.text)
+        self.assertEqual(detection.json()["decision"], "SPAM")
+        self.assertEqual(self.db.query(Review).count(), 1)
+
+    def test_google_sync_skips_duplicate_and_spam_reviews(self) -> None:
+        target = self.target()
+        payload = {"status": "OK", "result": {
+            "place_id": target["value"], "name": "Filtered Cafe",
+            "rating": 4.0, "user_ratings_total": 3,
+            "reviews": [
+                {"time": 1577836801, "author_name": "Guest A", "rating": 4.0, "text": "Great pasta and kind service"},
+                {"time": 1577836802, "author_name": "Guest B", "rating": 4.0, "text": "Great pasta and kind service!"},
+                {"time": 1577836803, "author_name": "Guest C", "rating": 1.0, "text": "BUY NOW!!! https://spam.example"},
+            ],
+        }}
+        response = httpx.Response(200, json=payload, request=httpx.Request("GET", "https://provider.invalid"))
+        with patch.object(settings, "GOOGLE_PLACES_API_KEY", "test-only-google-key"), patch(
+            "app.services.sync.httpx.get", return_value=response
+        ):
+            sync = self.client.post("/sync/run")
+        self.assertEqual(sync.status_code, 200)
+        self.assertEqual(sync.json()["reviews_upserted"], 1)
+        self.assertEqual(self.db.query(Review).count(), 1)
 
     def test_sync_errors_do_not_expose_keys_or_internal_details(self) -> None:
         self.target()
