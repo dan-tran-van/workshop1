@@ -8,6 +8,7 @@ A FastAPI backend powered by SQLite (and SQLAlchemy) for transactional restauran
 
 - **Restaurant & Review Management**: List, search, and view detailed restaurant profiles with Google reviews.
 - **Review Vector Store**: Store review embeddings and minimal filter metadata in Pinecone. SQL remains the source of truth for users, restaurants, reviews, analysis, sync, and notifications; search results are hydrated from SQL and stale vectors are ignored using `content_hash`. Semantic review search and competitor matching use Pinecone, with keyword/review-volume fallbacks when vector search is not configured. See the [storage architecture and migration guide](../docs/pinecone-architecture.md).
+- **Review Ingestion Quality**: Manual and provider sync ingestion detects exact external-ID duplicates, normalized/fuzzy content duplicates, and heuristic spam before a review is committed. `POST /reviews/detect` (or `POST /restaurants/{id}/reviews/detect`) provides an optional on-demand classification without persisting the sample. See [the ingestion algorithm and trade-off analysis](../docs/review-spam-detection.md).
 - **AI Review Intelligence**:
   - Overall sentiment & rating trend estimation.
   - Aspect breakdown across 6 core aspects: `food`, `service`, `wait_time`, `hygiene`, `ambience`, `price` (bilingual English + Vietnamese keyword detection).
@@ -117,6 +118,8 @@ Key variables:
 - `AUTH_BOOTSTRAP_KEY`: one-time key required to create the first administrator. Set a unique value before opening the app, then use it once on the initial setup screen.
 - `BAD_REVIEW_NOTIFICATIONS_ENABLED`: `true` by default; set `false` to stop recording bad review notifications.
 - `BAD_REVIEW_RATING_THRESHOLD`: `2.0` by default; new Google reviews rated at or below this value create a notification.
+- `REVIEW_DUPLICATE_SIMILARITY_THRESHOLD`: `0.92` by default for fuzzy normalized-text duplicate detection.
+- `REVIEW_SPAM_SCORE_THRESHOLD`: `0.65` by default for weighted heuristic spam classification.
 
 The first account is provisioned through the one-time `/auth/bootstrap` endpoint; public self-registration is disabled. Choose a password of at least 12 characters. Administrators can create and deactivate accounts and assign restaurant IDs to owners from the **User access** screen. Use unique, private keys in deployed environments.
 

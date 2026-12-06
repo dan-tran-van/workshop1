@@ -4,11 +4,63 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import Restaurant, Review, User
-from app.schemas import ReviewResponse, ReviewCreate, ReviewSearchResponse
+from app.schemas import (
+    ReviewResponse,
+    ReviewCreate,
+    ReviewSearchResponse,
+    ReviewDetectionRequest,
+    ReviewDetectionResponse,
+)
 from app.routers.auth import ensure_restaurant_access, get_current_user, require_roles
 from app.services.vector_store import search_reviews
+from app.services.review_quality import detect_review
 
 router = APIRouter(tags=["Reviews"])
+
+
+@router.post("/reviews/detect", response_model=ReviewDetectionResponse)
+@router.post("/restaurants/{restaurant_id}/reviews/detect", response_model=ReviewDetectionResponse)
+def detect_review_ingestion(
+    payload: ReviewDetectionRequest,
+    restaurant_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    """On-demand duplicate/spam inspection; does not persist or alter the review."""
+    effective_restaurant_id = restaurant_id
+    if payload.restaurant_id is not None:
+        if effective_restaurant_id is not None and payload.restaurant_id != effective_restaurant_id:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Body restaurant_id does not match URL path parameter.",
+            )
+        effective_restaurant_id = payload.restaurant_id
+
+    if effective_restaurant_id is not None:
+        restaurant = db.query(Restaurant).filter(Restaurant.id == effective_restaurant_id).first()
+        if not restaurant:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Restaurant not found")
+        ensure_restaurant_access(restaurant, current_user)
+    elif current_user.role == "OWNER":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="restaurant_id is required for OWNER detection.",
+        )
+
+    result = detect_review(
+        db,
+        restaurant_id=effective_restaurant_id,
+        text=payload.text,
+        external_review_id=payload.external_review_id,
+    )
+    return {
+        "decision": result.decision,
+        "is_duplicate": result.is_duplicate,
+        "is_spam": result.is_spam,
+        "confidence": result.confidence,
+        "reasons": list(result.reasons),
+        "matched_review_id": result.matched_review_id,
+    }
 
 
 @router.get("/reviews/search", response_model=ReviewSearchResponse)
@@ -91,6 +143,23 @@ def create_review_for_restaurant(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"Review with external ID '{payload.external_review_id}' already exists."
             )
+
+    detection = detect_review(
+        db,
+        restaurant_id=restaurant.id,
+        text=payload.text,
+        external_review_id=payload.external_review_id,
+    )
+    if detection.decision == "DUPLICATE":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Review is a duplicate of an existing review.",
+        )
+    if detection.decision == "SPAM":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Review appears to be spam.",
+        )
 
     review_data = payload.model_dump()
     review_data["restaurant_id"] = restaurant_id
