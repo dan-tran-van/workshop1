@@ -4,6 +4,7 @@ from contextlib import ExitStack, contextmanager
 from copy import deepcopy
 from datetime import datetime
 import json
+import math
 import os
 from pathlib import Path
 import socket
@@ -29,6 +30,56 @@ from app.database import Base, get_db
 from app.models import Analysis, Restaurant, User
 from app.services.auth import create_access_token, hash_password
 from app.services.tts import clear_tts_cache
+
+
+class FakePineconeIndex:
+    def __init__(self) -> None:
+        self.vectors = {}
+
+    def upsert(self, vectors, namespace):
+        for vector in vectors:
+            dimensions = len(vector["values"])
+            if self.vectors and any(
+                len(existing["values"]) != dimensions for existing in self.vectors.values()
+            ):
+                raise ValueError("Vector dimension mismatch")
+            self.vectors[vector["id"]] = {
+                "values": list(vector["values"]),
+                "metadata": dict(vector["metadata"]),
+            }
+
+    def fetch(self, ids, namespace):
+        return SimpleNamespace(
+            vectors={
+                vector_id: SimpleNamespace(
+                    id=vector_id,
+                    values=self.vectors[vector_id]["values"],
+                    metadata=self.vectors[vector_id]["metadata"],
+                )
+                for vector_id in ids
+                if vector_id in self.vectors
+            }
+        )
+
+    def query(self, vector, top_k, filter, include_metadata, include_values, namespace):
+        matches = []
+        for vector_id, stored in self.vectors.items():
+            metadata = stored["metadata"]
+            if metadata["model"] != filter["model"]["$eq"]:
+                continue
+            restaurant_filter = filter.get("restaurant_id")
+            if restaurant_filter and metadata["restaurant_id"] not in restaurant_filter["$in"]:
+                continue
+            values = stored["values"]
+            if len(values) != len(vector):
+                continue
+            norm = math.sqrt(sum(item * item for item in vector))
+            stored_norm = math.sqrt(sum(item * item for item in values))
+            score = sum(left * right for left, right in zip(vector, values)) / (norm * stored_norm)
+            matches.append(SimpleNamespace(id=vector_id, score=score, metadata=metadata))
+        matches.sort(key=lambda item: (-item.score, item.id))
+        return SimpleNamespace(matches=matches[:top_k])
+
 
 EXPECTED_ANALYSIS = {
     "overall_sentiment": "MIXED",
@@ -73,6 +124,13 @@ class BackendTestCase(unittest.TestCase):
         app.dependency_overrides[get_db] = override_db
         self.resources.enter_context(patch("app.main.engine", self.engine))
         self.resources.enter_context(patch.object(settings, "OPENAI_API_KEY", ""))
+        self.fake_pinecone = FakePineconeIndex()
+        self.resources.enter_context(patch.object(settings, "PINECONE_API_KEY", "test-pinecone-key"))
+        self.resources.enter_context(patch.object(settings, "PINECONE_INDEX_NAME", "test-index"))
+        self.resources.enter_context(patch.object(settings, "PINECONE_NAMESPACE", "test-namespace"))
+        self.resources.enter_context(
+            patch("app.services.vector_store._get_index", return_value=self.fake_pinecone)
+        )
         self.resources.enter_context(patch.object(settings, "GOOGLE_PLACES_API_KEY", ""))
         self.resources.enter_context(patch.object(settings, "HUGGINGFACE_API_TOKEN", ""))
         self.resources.enter_context(patch.object(settings, "TTS_BASE_URL", ""))

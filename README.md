@@ -6,6 +6,8 @@ Backend test automation: [25-case coverage, local commands, and manual GitHub Ac
 
 Market comparison (competitive set and criteria gap): [implemented scope, business rules, and radius-search roadmap](docs/market-comparison.md).
 
+Backend storage architecture and SQL-vector migration guide: [Pinecone vector store](docs/pinecone-architecture.md).
+
 ---
 
 ## Table of Contents
@@ -34,7 +36,7 @@ Market comparison (competitive set and criteria gap): [implemented scope, busine
 
 ```text
 workshop1/
-├── api/                  # FastAPI backend (SQLite, SQLAlchemy, OpenAI review analytics)
+├── api/                  # FastAPI backend (SQL transactional data, Pinecone vectors, OpenAI analytics)
 │   ├── app/              # Application source code
 │   ├── tests/            # API integration tests
 │   ├── Dockerfile        # Container build definition for backend service
@@ -93,7 +95,7 @@ Get started with zero local Python dependency configuration:
    docker compose exec api python seed.py
    ```
 
-   Optionally backfill review embeddings for semantic competitor lookup (requires `OPENAI_API_KEY` in `.env`):
+   Optionally migrate/backfill review embeddings for semantic competitor lookup (requires `PINECONE_API_KEY`, `PINECONE_INDEX_NAME`, and `OPENAI_API_KEY` in `.env` for newly embedded reviews):
    ```bash
    docker compose run --rm backfill-embeddings
    ```

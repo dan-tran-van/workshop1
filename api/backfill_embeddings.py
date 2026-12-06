@@ -13,7 +13,12 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.database import Base, SessionLocal, engine
 from app.models import Restaurant, Review
-from app.services.vector_store import ensure_restaurant_embeddings, ensure_review_embeddings
+from app.services.vector_store import (
+    ensure_restaurant_embeddings,
+    ensure_review_embeddings,
+    drop_legacy_sql_embedding_table,
+    migrate_legacy_sql_embeddings,
+)
 
 
 def backfill_embeddings(
@@ -23,16 +28,23 @@ def backfill_embeddings(
     model: Optional[str] = None,
     batch_size: int = 100,
 ) -> int:
-    """Index unembedded or stale reviews for the requested restaurants, reviews, or all restaurants."""
-    if not settings.OPENAI_API_KEY:
-        raise RuntimeError("OPENAI_API_KEY is not configured; cannot generate embeddings.")
+    """Migrate legacy SQL vectors and index missing or stale Pinecone vectors."""
+    if not settings.PINECONE_API_KEY or not settings.PINECONE_INDEX_NAME:
+        raise RuntimeError(
+            "PINECONE_API_KEY and PINECONE_INDEX_NAME must be configured before backfilling."
+        )
 
     target_review_ids: List[int] = []
     if restaurant_ids is None and review_ids is None:
         all_restaurant_ids = [row.id for row in db.query(Restaurant.id).order_by(Restaurant.id.asc()).all()]
+        transferred = migrate_legacy_sql_embeddings(db, model=model, batch_size=batch_size)
+        if not settings.OPENAI_API_KEY:
+            return transferred
         if not all_restaurant_ids:
-            return 0
-        return ensure_restaurant_embeddings(db, all_restaurant_ids, model=model, batch_size=batch_size)
+            return transferred
+        return transferred + ensure_restaurant_embeddings(
+            db, all_restaurant_ids, model=model, batch_size=batch_size
+        )
 
     if restaurant_ids:
         rows = (
@@ -48,7 +60,14 @@ def backfill_embeddings(
     deduped_review_ids = list(dict.fromkeys(target_review_ids))
     if not deduped_review_ids:
         return 0
-    return ensure_review_embeddings(db, deduped_review_ids, model=model, batch_size=batch_size)
+    transferred = migrate_legacy_sql_embeddings(
+        db, review_ids=deduped_review_ids, model=model, batch_size=batch_size
+    )
+    if not settings.OPENAI_API_KEY:
+        return transferred
+    return transferred + ensure_review_embeddings(
+        db, deduped_review_ids, model=model, batch_size=batch_size
+    )
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -79,11 +98,20 @@ def main(argv: Optional[List[str]] = None) -> int:
         default=100,
         help="Number of reviews to embed per API batch (default: 100).",
     )
+    parser.add_argument(
+        "--drop-sql-table",
+        action="store_true",
+        help="After a full backfill, verify Pinecone coverage and drop the legacy SQL review_embeddings table.",
+    )
     args = parser.parse_args(argv)
 
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     try:
+        if args.drop_sql_table and (args.restaurant_ids or args.review_ids):
+            raise RuntimeError("--drop-sql-table requires a full backfill; do not combine it with target filters.")
+        if args.drop_sql_table and not settings.OPENAI_API_KEY:
+            raise RuntimeError("OPENAI_API_KEY is required to verify and complete a full vector backfill.")
         model_name = args.model or settings.OPENAI_EMBEDDING_MODEL
         count = backfill_embeddings(
             db,
@@ -92,7 +120,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             model=model_name,
             batch_size=args.batch_size,
         )
-        print(f"Embedded {count} review(s) using model '{model_name}'.")
+        print(f"Migrated or indexed {count} review vector(s) using model '{model_name}'.")
+        if args.drop_sql_table and drop_legacy_sql_embedding_table(db, model=model_name):
+            print("Verified Pinecone coverage and dropped the legacy SQL review_embeddings table.")
         return 0
     except RuntimeError as exc:
         print(f"Error: {exc}", file=sys.stderr)

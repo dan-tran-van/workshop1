@@ -17,6 +17,9 @@ class Settings(BaseSettings):
     TTS_MODEL: str = "kokoro"
     TTS_VOICE: str = "af_heart"
     OPENAI_EMBEDDING_MODEL: str = "text-embedding-3-small"
+    PINECONE_API_KEY: str = ""
+    PINECONE_INDEX_NAME: str = ""
+    PINECONE_NAMESPACE: str = "review-embeddings"
     GOOGLE_PLACES_API_KEY: str = ""
     AUTH_SECRET_KEY: str = secrets.token_urlsafe(32)
     AUTH_BOOTSTRAP_KEY: str = ""
