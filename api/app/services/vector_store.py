@@ -5,16 +5,18 @@ import json
 import logging
 import math
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from functools import lru_cache
 from numbers import Real
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from pinecone import Pinecone
-from sqlalchemy import bindparam, inspect, text as sql_text
+from sqlalchemy import bindparam, inspect, or_, text as sql_text
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models import Restaurant, Review
+from app.services.analysis import ASPECT_ITEMS, ASPECTS_KEYWORDS
 from app.services.llm import get_embeddings_model
 
 logger = logging.getLogger(__name__)
@@ -94,33 +96,136 @@ def _matches(response: Any) -> List[Any]:
     return list(_field(response, "matches", []) or [])
 
 
-def _fetched_vectors(index: Any, ids: Sequence[str]) -> Dict[str, Any]:
+def _fetched_vectors(index: Any, ids: Sequence[str], chunk_size: int = 100) -> Dict[str, Any]:
     if not ids:
         return {}
-    response = index.fetch(ids=list(ids), namespace=_namespace())
-    return dict(_field(response, "vectors", {}) or {})
+    merged: Dict[str, Any] = {}
+    for start in range(0, len(ids), chunk_size):
+        chunk = list(ids[start : start + chunk_size])
+        response = index.fetch(ids=chunk, namespace=_namespace())
+        merged.update(_field(response, "vectors", {}) or {})
+    return merged
+
+
+def _review_source(review: Review) -> str:
+    return "google" if (review.external_review_id or "").strip() else "manual"
+
+
+def _published_timestamp(value: Optional[datetime]) -> int:
+    if value is None:
+        return 0
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return int(value.timestamp())
+
+
+def _extract_review_aspects(text: str) -> List[str]:
+    lowered = (text or "").lower()
+    if not lowered:
+        return []
+    return [
+        aspect
+        for aspect, keywords in ASPECT_ITEMS
+        if any(keyword in lowered for keyword in keywords)
+    ]
+
+
+def _review_metadata(review: Review, model: str, content_hash: str) -> Dict[str, Any]:
+    return {
+        "review_id": review.id,
+        "restaurant_id": review.restaurant_id,
+        "model": model,
+        "content_hash": content_hash,
+        "rating": float(review.rating),
+        "source": _review_source(review),
+        "published_at_ts": _published_timestamp(review.published_at),
+        "aspects": _extract_review_aspects(review.text),
+    }
+
+
+def _metadata_matches(existing: Mapping[str, Any], expected: Mapping[str, Any]) -> bool:
+    return all(_field(existing, key) == value for key, value in expected.items())
+
+
+def _validate_search_filters(
+    min_rating: Optional[float] = None,
+    max_rating: Optional[float] = None,
+    source: Optional[str] = None,
+    published_after: Optional[datetime] = None,
+    published_before: Optional[datetime] = None,
+    aspects: Optional[Sequence[str]] = None,
+) -> Optional[List[str]]:
+    for label, rating in (("min_rating", min_rating), ("max_rating", max_rating)):
+        if rating is not None:
+            if isinstance(rating, bool) or not isinstance(rating, Real) or not math.isfinite(float(rating)):
+                raise ValueError(f"{label} must be a finite number")
+            if not 1.0 <= float(rating) <= 5.0:
+                raise ValueError(f"{label} must be between 1.0 and 5.0")
+    if min_rating is not None and max_rating is not None and float(min_rating) > float(max_rating):
+        raise ValueError("min_rating must not exceed max_rating")
+    if source is not None and source not in ("google", "manual"):
+        raise ValueError("source must be 'google' or 'manual'")
+    if (
+        published_after is not None
+        and published_before is not None
+        and _published_timestamp(published_after) > _published_timestamp(published_before)
+    ):
+        raise ValueError("published_after must not be later than published_before")
+    if aspects is None:
+        return None
+    normalized: List[str] = []
+    for aspect in aspects:
+        key = aspect.strip().lower() if isinstance(aspect, str) else ""
+        if key not in ASPECTS_KEYWORDS:
+            raise ValueError(f"Unsupported aspect filter: {aspect!r}")
+        if key not in normalized:
+            normalized.append(key)
+    return normalized
+
+
+def _review_matches_filters(
+    review: Review,
+    *,
+    min_rating: Optional[float] = None,
+    max_rating: Optional[float] = None,
+    source: Optional[str] = None,
+    published_after: Optional[datetime] = None,
+    published_before: Optional[datetime] = None,
+    aspects: Optional[Sequence[str]] = None,
+) -> bool:
+    if min_rating is not None and float(review.rating) < float(min_rating):
+        return False
+    if max_rating is not None and float(review.rating) > float(max_rating):
+        return False
+    if source is not None and _review_source(review) != source:
+        return False
+    review_ts = _published_timestamp(review.published_at)
+    if published_after is not None and review_ts < _published_timestamp(published_after):
+        return False
+    if published_before is not None and review_ts > _published_timestamp(published_before):
+        return False
+    if aspects:
+        review_aspects = _extract_review_aspects(review.text)
+        if not any(aspect in review_aspects for aspect in aspects):
+            return False
+    return True
 
 
 def _upsert(
     index: Any,
-    vectors: Sequence[Tuple[int, int, str, Sequence[Real], str]],
+    vectors: Sequence[Tuple[Review, str, Sequence[Real], str]],
 ) -> None:
     if not vectors:
         return
     payload = []
     dimensions = set()
-    for review_id, restaurant_id, model, raw_vector, content_hash in vectors:
+    for review, model, raw_vector, content_hash in vectors:
         vector = _validated_vector(raw_vector)
         dimensions.add(len(vector))
         payload.append({
-            "id": _vector_id(review_id, model),
+            "id": _vector_id(review.id, model),
             "values": vector,
-            "metadata": {
-                "review_id": review_id,
-                "restaurant_id": restaurant_id,
-                "model": model,
-                "content_hash": content_hash,
-            },
+            "metadata": _review_metadata(review, model, content_hash),
         })
     if len(dimensions) != 1:
         raise ValueError("All vectors in a Pinecone index must use the same dimensions")
@@ -143,7 +248,7 @@ def store_review_embedding(
     content_hash = _content_hash(review.text)
     _upsert(
         _get_index(),
-        [(review.id, review.restaurant_id, model_name, vector, content_hash)],
+        [(review, model_name, vector, content_hash)],
     )
     return StoredReviewVector(
         review_id=review.id,
@@ -160,6 +265,12 @@ def search_similar_reviews(
     restaurant_ids: Optional[Sequence[int]] = None,
     limit: int = 10,
     min_similarity: Optional[float] = None,
+    min_rating: Optional[float] = None,
+    max_rating: Optional[float] = None,
+    source: Optional[str] = None,
+    published_after: Optional[datetime] = None,
+    published_before: Optional[datetime] = None,
+    aspects: Optional[Sequence[str]] = None,
 ) -> List[SimilarReview]:
     """Search Pinecone and hydrate fresh canonical reviews from SQL."""
     query_vector = _validated_vector(query_embedding)
@@ -173,12 +284,40 @@ def search_similar_reviews(
         or not -1.0 <= float(min_similarity) <= 1.0
     ):
         raise ValueError("Minimum similarity must be between -1 and 1")
+    normalized_aspects = _validate_search_filters(
+        min_rating=min_rating,
+        max_rating=max_rating,
+        source=source,
+        published_after=published_after,
+        published_before=published_before,
+        aspects=aspects,
+    )
     if restaurant_ids is not None and not restaurant_ids:
+        return []
+    if normalized_aspects is not None and not normalized_aspects:
         return []
 
     filters: Dict[str, Any] = {"model": {"$eq": model_name}}
     if restaurant_ids is not None:
         filters["restaurant_id"] = {"$in": list(dict.fromkeys(restaurant_ids))}
+    if min_rating is not None or max_rating is not None:
+        rating_filter: Dict[str, float] = {}
+        if min_rating is not None:
+            rating_filter["$gte"] = float(min_rating)
+        if max_rating is not None:
+            rating_filter["$lte"] = float(max_rating)
+        filters["rating"] = rating_filter
+    if source is not None:
+        filters["source"] = {"$eq": source}
+    if published_after is not None or published_before is not None:
+        ts_filter: Dict[str, int] = {}
+        if published_after is not None:
+            ts_filter["$gte"] = _published_timestamp(published_after)
+        if published_before is not None:
+            ts_filter["$lte"] = _published_timestamp(published_before)
+        filters["published_at_ts"] = ts_filter
+    if normalized_aspects:
+        filters["aspects"] = {"$in": normalized_aspects}
 
     response = _get_index().query(
         vector=query_vector,
@@ -229,6 +368,15 @@ def search_similar_reviews(
             or review.restaurant_id != stored_restaurant_id
             or (allowed_restaurants is not None and review.restaurant_id not in allowed_restaurants)
             or stored_hash != _content_hash(review.text)
+            or not _review_matches_filters(
+                review,
+                min_rating=min_rating,
+                max_rating=max_rating,
+                source=source,
+                published_after=published_after,
+                published_before=published_before,
+                aspects=normalized_aspects,
+            )
         ):
             continue
         results.append(SimilarReview(review=review, similarity=score))
@@ -283,11 +431,9 @@ def _index_reviews(
     pending = [
         review
         for review in reviews
-        if review.text.strip() and (
-            _field(_field(existing.get(review.id), "metadata", {}) or {}, "content_hash")
-            != _content_hash(review.text)
-            or _field(_field(existing.get(review.id), "metadata", {}) or {}, "restaurant_id")
-            != review.restaurant_id
+        if review.text.strip() and not _metadata_matches(
+            _field(existing.get(review.id), "metadata", {}) or {},
+            _review_metadata(review, model_name, _content_hash(review.text)),
         )
     ]
     stored_count = 0
@@ -297,13 +443,7 @@ def _index_reviews(
         if len(vectors) != len(chunk):
             raise RuntimeError("Embedding generation did not return one vector per review")
         _upsert(index, [
-            (
-                review.id,
-                review.restaurant_id,
-                model_name,
-                vector,
-                _content_hash(review.text),
-            )
+            (review, model_name, vector, _content_hash(review.text))
             for review, vector in zip(chunk, vectors)
         ])
         stored_count += len(chunk)
@@ -457,6 +597,12 @@ def search_reviews(
     limit: int = 10,
     min_similarity: Optional[float] = None,
     model: Optional[str] = None,
+    min_rating: Optional[float] = None,
+    max_rating: Optional[float] = None,
+    source: Optional[str] = None,
+    published_after: Optional[datetime] = None,
+    published_before: Optional[datetime] = None,
+    aspects: Optional[Sequence[str]] = None,
 ) -> Dict[str, Any]:
     """Search Pinecone when configured, otherwise use SQL keyword matching."""
     cleaned = query.strip()
@@ -464,7 +610,17 @@ def search_reviews(
         raise ValueError("Search query must be non-empty")
     if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
         raise ValueError("Limit must be a positive integer")
+    normalized_aspects = _validate_search_filters(
+        min_rating=min_rating,
+        max_rating=max_rating,
+        source=source,
+        published_after=published_after,
+        published_before=published_before,
+        aspects=aspects,
+    )
     if restaurant_ids is not None and not restaurant_ids:
+        return {"query": cleaned, "mode": "semantic", "model": None, "results": []}
+    if normalized_aspects is not None and not normalized_aspects:
         return {"query": cleaned, "mode": "semantic", "model": None, "results": []}
 
     model_name = _model_name(model)
@@ -478,6 +634,12 @@ def search_reviews(
                 restaurant_ids=restaurant_ids,
                 limit=limit,
                 min_similarity=min_similarity,
+                min_rating=min_rating,
+                max_rating=max_rating,
+                source=source,
+                published_after=published_after,
+                published_before=published_before,
+                aspects=normalized_aspects,
             )
             restaurant_names = {
                 row.id: row.name
@@ -515,6 +677,34 @@ def search_reviews(
     )
     if restaurant_ids is not None:
         keyword_query = keyword_query.filter(Review.restaurant_id.in_(restaurant_ids))
+    if min_rating is not None:
+        keyword_query = keyword_query.filter(Review.rating >= float(min_rating))
+    if max_rating is not None:
+        keyword_query = keyword_query.filter(Review.rating <= float(max_rating))
+    if source == "google":
+        keyword_query = keyword_query.filter(
+            Review.external_review_id.isnot(None),
+            Review.external_review_id != "",
+        )
+    elif source == "manual":
+        keyword_query = keyword_query.filter(
+            or_(Review.external_review_id.is_(None), Review.external_review_id == "")
+        )
+    if published_after is not None:
+        keyword_query = keyword_query.filter(
+            Review.published_at >= datetime.fromtimestamp(_published_timestamp(published_after), tz=timezone.utc)
+        )
+    if published_before is not None:
+        keyword_query = keyword_query.filter(
+            Review.published_at <= datetime.fromtimestamp(_published_timestamp(published_before), tz=timezone.utc)
+        )
+    if normalized_aspects:
+        aspect_keywords = tuple(
+            kw for aspect in normalized_aspects for kw in ASPECTS_KEYWORDS[aspect]
+        )
+        keyword_query = keyword_query.filter(
+            or_(*(Review.text.ilike(f"%{kw}%") for kw in aspect_keywords))
+        )
     rows = keyword_query.order_by(Review.published_at.desc(), Review.id.desc()).limit(limit).all()
 
     return {
@@ -585,24 +775,23 @@ def migrate_legacy_sql_embeddings(
             .filter(Review.id.in_([row.review_id for row in chunk]))
             .all()
         }
-        vectors: List[Tuple[int, int, str, Sequence[Real], str]] = []
+        vectors: List[Tuple[Review, str, Sequence[Real], str]] = []
         for row in chunk:
             review = current_reviews.get(row.review_id)
             if review is None or row.content_hash != _content_hash(review.text):
                 continue
             old_vector = fetched.get(_vector_id(row.review_id, row.model))
             old_metadata = _field(old_vector, "metadata", {}) or {}
-            if (
-                _field(old_metadata, "content_hash") == row.content_hash
-                and _field(old_metadata, "restaurant_id") == review.restaurant_id
+            if _metadata_matches(
+                old_metadata,
+                _review_metadata(review, row.model, row.content_hash),
             ):
                 continue
             raw_embedding = row.embedding
             if isinstance(raw_embedding, (str, bytes)):
                 raw_embedding = json.loads(raw_embedding)
             vectors.append((
-                review.id,
-                review.restaurant_id,
+                review,
                 row.model,
                 _validated_vector(raw_embedding),
                 row.content_hash,
