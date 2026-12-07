@@ -66,14 +66,33 @@ class FakePineconeIndex:
             }
         )
 
+    @staticmethod
+    def _matches_filter(metadata: dict[str, Any], filter_spec: dict[str, Any]) -> bool:
+        for field, condition in filter_spec.items():
+            value = metadata.get(field)
+            if isinstance(condition, dict):
+                if "$eq" in condition and value != condition["$eq"]:
+                    return False
+                if "$in" in condition:
+                    allowed = condition["$in"]
+                    if isinstance(value, list):
+                        if not any(item in allowed for item in value):
+                            return False
+                    elif value not in allowed:
+                        return False
+                if "$gte" in condition and (value is None or value < condition["$gte"]):
+                    return False
+                if "$lte" in condition and (value is None or value > condition["$lte"]):
+                    return False
+            elif value != condition:
+                return False
+        return True
+
     def query(self, vector, top_k, filter, include_metadata, include_values, namespace):
         matches = []
         for vector_id, stored in self.vectors.items():
             metadata = stored["metadata"]
-            if metadata["model"] != filter["model"]["$eq"]:
-                continue
-            restaurant_filter = filter.get("restaurant_id")
-            if restaurant_filter and metadata["restaurant_id"] not in restaurant_filter["$in"]:
+            if filter and not self._matches_filter(metadata, filter):
                 continue
             values = stored["values"]
             if len(values) != len(vector):

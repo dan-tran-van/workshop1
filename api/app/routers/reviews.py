@@ -1,4 +1,5 @@
-from typing import List, Optional
+from datetime import datetime
+from typing import List, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
@@ -69,11 +70,27 @@ def search_restaurant_reviews(
     restaurant_id: Optional[int] = Query(None, ge=1, description="Optional restaurant ID to scope search"),
     limit: int = Query(10, ge=1, le=100),
     min_similarity: Optional[float] = Query(None, ge=-1.0, le=1.0),
+    min_rating: Optional[float] = Query(None, ge=1.0, le=5.0),
+    max_rating: Optional[float] = Query(None, ge=1.0, le=5.0),
+    source: Optional[Literal["google", "manual"]] = Query(None),
+    published_after: Optional[datetime] = Query(None),
+    published_before: Optional[datetime] = Query(None),
+    aspect: Optional[List[Literal["food", "service", "wait_time", "hygiene", "ambience", "price"]]] = Query(None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> dict:
     if not q.strip():
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Query 'q' must not be blank")
+    if min_rating is not None and max_rating is not None and min_rating > max_rating:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="min_rating must not exceed max_rating",
+        )
+    if published_after is not None and published_before is not None and published_after > published_before:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="published_after must not be later than published_before",
+        )
 
     if restaurant_id is not None:
         restaurant = db.query(Restaurant).filter(Restaurant.id == restaurant_id).first()
@@ -92,6 +109,12 @@ def search_restaurant_reviews(
         restaurant_ids=scoped_ids,
         limit=limit,
         min_similarity=min_similarity,
+        min_rating=min_rating,
+        max_rating=max_rating,
+        source=source,
+        published_after=published_after,
+        published_before=published_before,
+        aspects=aspect,
     )
 
 
