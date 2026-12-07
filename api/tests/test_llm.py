@@ -10,9 +10,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tests.support import RecordingChatModel, settings
 from langchain_core.exceptions import OutputParserException
+from langchain_core.messages import AIMessage, HumanMessage
 from app.schemas import AnalysisResultPayload
+from app.services.chat import ChatLLMOutput
 from app.services.competitors import GapExplanationLLMOutput
-from app.services.llm import build_structured_chain, get_chat_model, get_embeddings_model
+from app.services.llm import build_conversational_chain, build_structured_chain, get_chat_model, get_embeddings_model
 from app.services.vector_store import embed_texts
 
 
@@ -87,6 +89,33 @@ class StructuredChainTestCase(unittest.TestCase):
 
         self.assertEqual(chat.call_args.kwargs["base_url"], gateway)
         self.assertEqual(embeddings.call_args.kwargs["base_url"], gateway)
+
+    def test_conversational_chain_includes_history_verbatim_in_json_mode(self) -> None:
+        reply = json.dumps({"answer": "Focus on {wait_time} first.", "cited_review_ids": [4]})
+        completion = Mock(return_value=reply)
+        history = [
+            HumanMessage(content="What about {food}?"),
+            AIMessage(content="Food scores {high} across reviews."),
+        ]
+        with patch("app.services.llm.ChatOpenAI", side_effect=lambda **kwargs: RecordingChatModel(completion=completion)) as constructor:
+            result = build_conversational_chain(
+                'Return {"answer": ..., "cited_review_ids": ...}.',
+                ChatLLMOutput,
+                model="chat-model",
+                temperature=0.3,
+            ).invoke({"history": history, "user_prompt": 'Quotes: [{"review_id": 4}]'})
+
+        self.assertEqual(result, ChatLLMOutput(answer="Focus on {wait_time} first.", cited_review_ids=[4]))
+        self.assertEqual(constructor.call_args.kwargs["model"], "chat-model")
+        self.assertEqual(constructor.call_args.kwargs["temperature"], 0.3)
+        call = completion.call_args.kwargs
+        self.assertEqual(call["response_format"], {"type": "json_object"})
+        self.assertEqual(call["messages"], [
+            {"role": "system", "content": 'Return {"answer": ..., "cited_review_ids": ...}.'},
+            {"role": "human", "content": "What about {food}?"},
+            {"role": "ai", "content": "Food scores {high} across reviews."},
+            {"role": "human", "content": 'Quotes: [{"review_id": 4}]'},
+        ])
 
 
 class EmbedTextsTestCase(unittest.TestCase):

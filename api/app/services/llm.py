@@ -10,7 +10,7 @@ from langchain_core.embeddings import Embeddings
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import SystemMessage
 from langchain_core.output_parsers import PydanticOutputParser
-from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_core.runnables import Runnable
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from pydantic import BaseModel
@@ -67,6 +67,26 @@ def build_structured_chain(
     prompt = ChatPromptTemplate.from_messages([
         # A message object is not templated, so braces in the system prompt are kept as-is.
         SystemMessage(content=system_prompt),
+        ("human", "{user_prompt}"),
+    ])
+    chat_model = get_chat_model(model, temperature).bind(response_format={"type": "json_object"})
+    return prompt | chat_model | PydanticOutputParser(pydantic_object=schema)
+
+
+def build_conversational_chain(
+    system_prompt: str,
+    schema: Type[SchemaT],
+    model: Optional[str] = None,
+    temperature: float = 0.3,
+) -> Runnable:
+    """Like `build_structured_chain`, but with earlier chat turns between the system and the new message.
+
+    Invoke with {"history": [HumanMessage | AIMessage, ...], "user_prompt": ...}. History messages are
+    message objects, so their text (including braces) is never treated as a template.
+    """
+    prompt = ChatPromptTemplate.from_messages([
+        SystemMessage(content=system_prompt),
+        MessagesPlaceholder(variable_name="history"),
         ("human", "{user_prompt}"),
     ])
     chat_model = get_chat_model(model, temperature).bind(response_format={"type": "json_object"})
