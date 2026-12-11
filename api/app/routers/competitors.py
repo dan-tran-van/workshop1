@@ -1,6 +1,7 @@
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -12,6 +13,9 @@ from app.schemas import (
     CompetitorSelectionRequest,
     GapExplanationResponse,
     GapTableResponse,
+    PlaybookMediaRequest,
+    PlaybookRequest,
+    PlaybookResponse,
 )
 from app.services.competitors import (
     InsufficientDataError,
@@ -22,6 +26,7 @@ from app.services.competitors import (
     list_manual_candidates,
     set_selection,
 )
+from app.services.playbook import PlaybookConfigurationError, generate_playbook, generate_playbook_media
 
 router = APIRouter(prefix="/restaurants/{restaurant_id}/competitors", tags=["Market Comparison"])
 
@@ -116,3 +121,50 @@ def explain_gap_for_criterion(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown criterion '{aspect}'") from error
     except InsufficientDataError as error:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)) from error
+
+
+@router.post("/playbook", response_model=PlaybookResponse)
+def create_competitor_playbook(
+    restaurant_id: int,
+    payload: PlaybookRequest = PlaybookRequest(),
+    db: Session = Depends(get_db),
+    user: User = Depends(view_roles),
+) -> dict:
+    restaurant = _restaurant_for(db, restaurant_id, user)
+    try:
+        return generate_playbook(
+            db,
+            restaurant,
+            window_days=payload.window_days,
+            force_refresh=payload.force_refresh,
+            tone=payload.tone,
+            custom_prompt=payload.custom_prompt,
+        )
+    except PlaybookConfigurationError as error:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)) from error
+    except InsufficientDataError as error:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)) from error
+
+
+@router.post("/playbook/media")
+def create_playbook_media(
+    restaurant_id: int,
+    payload: PlaybookMediaRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(view_roles),
+) -> Response:
+    restaurant = _restaurant_for(db, restaurant_id, user)
+    try:
+        media_bytes, content_type = generate_playbook_media(
+            restaurant=restaurant,
+            headline=payload.headline,
+            overlay_text=payload.overlay_text,
+            image_prompt=payload.image_prompt,
+            quote_text=payload.quote_text,
+            aspect_ratio=payload.aspect_ratio,
+            tone=payload.tone,
+            custom_prompt=payload.custom_prompt,
+        )
+    except PlaybookConfigurationError as error:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)) from error
+    return Response(content=media_bytes, media_type=content_type)
