@@ -493,3 +493,49 @@ class PlaybookMediaRequest(BaseModel):
     aspect_ratio: Literal["1:1", "16:9"] = "1:1"
     tone: PlaybookTone = "hospitality"
     custom_prompt: Optional[str] = Field(None, max_length=300)
+
+
+# --------------------------------------------------------
+# Menu Price-Power Radar & Strike Alerts Schemas (Phase 2)
+# --------------------------------------------------------
+PricePowerCategory = Literal["SAFE_PRICE_RAISE", "VALUE_LEAK", "COUNTER_SPECIAL"]
+
+
+class PricePowerItem(BaseModel):
+    category: PricePowerCategory
+    topic: str
+    own_avg_rating: Optional[float] = None
+    rival_avg_rating: Optional[float] = None
+    price_mentions: int = 0
+    food_mentions: int = 0
+    recommendation: str
+    cited_own_review_ids: List[int] = Field(default_factory=list)
+    cited_rival_review_ids: List[int] = Field(default_factory=list)
+
+
+class PricePowerResponse(BaseModel):
+    restaurant_id: int
+    window_days: int
+    generated_at: datetime
+    model: str
+    items: List[PricePowerItem] = Field(default_factory=list)
+    evidence: List[PlaybookEvidenceQuote] = Field(default_factory=list)
+
+
+class StrikeAlertResponse(BaseModel):
+    id: int
+    restaurant_id: int
+    competitor_id: int
+    competitor_name: str
+    sync_run_id: Optional[int] = None
+    aspect: str
+    cluster_count: int
+    window_days: int
+    summary: str
+    cited_review_ids: List[int] = Field(default_factory=list)
+    status: Literal["UNREAD", "ACTIONED", "DISMISSED"]
+    created_at: datetime
+
+
+class StrikeAlertStatusRequest(BaseModel):
+    status: Literal["UNREAD", "ACTIONED", "DISMISSED"]

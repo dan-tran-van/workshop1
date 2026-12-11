@@ -5,7 +5,7 @@ from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import Restaurant, User
+from app.models import CompetitorStrikeAlert, Restaurant, User
 from app.routers.auth import ensure_restaurant_access, require_roles
 from app.schemas import (
     CompetitiveSetResponse,
@@ -16,6 +16,9 @@ from app.schemas import (
     PlaybookMediaRequest,
     PlaybookRequest,
     PlaybookResponse,
+    PricePowerResponse,
+    StrikeAlertResponse,
+    StrikeAlertStatusRequest,
 )
 from app.services.competitors import (
     InsufficientDataError,
@@ -27,6 +30,7 @@ from app.services.competitors import (
     set_selection,
 )
 from app.services.playbook import PlaybookConfigurationError, generate_playbook, generate_playbook_media
+from app.services.price_power import analyze_price_power
 
 router = APIRouter(prefix="/restaurants/{restaurant_id}/competitors", tags=["Market Comparison"])
 
@@ -167,4 +171,95 @@ def create_playbook_media(
         )
     except PlaybookConfigurationError as error:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)) from error
-    return Response(content=media_bytes, media_type=content_type)
+    headers = {"X-Content-Type-Options": "nosniff"}
+    if content_type == "image/svg+xml":
+        headers["Content-Security-Policy"] = "sandbox"
+    return Response(content=media_bytes, media_type=content_type, headers=headers)
+
+
+@router.get("/price-power", response_model=PricePowerResponse)
+def get_price_power_radar(
+    restaurant_id: int,
+    window_days: int = Query(90, ge=7, le=365),
+    db: Session = Depends(get_db),
+    user: User = Depends(view_roles),
+) -> dict:
+    restaurant = _restaurant_for(db, restaurant_id, user)
+    try:
+        return analyze_price_power(db, restaurant, window_days=window_days)
+    except PlaybookConfigurationError as error:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)) from error
+    except InsufficientDataError as error:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)) from error
+
+
+@router.get("/strike-alerts", response_model=List[StrikeAlertResponse])
+def list_strike_alerts(
+    restaurant_id: int,
+    status_filter: Optional[str] = Query(None, alias="status"),
+    db: Session = Depends(get_db),
+    user: User = Depends(view_roles),
+) -> List[dict]:
+    restaurant = _restaurant_for(db, restaurant_id, user)
+    query = db.query(CompetitorStrikeAlert).filter(CompetitorStrikeAlert.restaurant_id == restaurant.id)
+    if status_filter:
+        query = query.filter(CompetitorStrikeAlert.status == status_filter)
+    alerts = query.order_by(CompetitorStrikeAlert.created_at.desc(), CompetitorStrikeAlert.id.desc()).all()
+    comp_ids = {a.competitor_id for a in alerts}
+    comp_names = (
+        {r.id: r.name for r in db.query(Restaurant).filter(Restaurant.id.in_(comp_ids)).all()}
+        if comp_ids else {}
+    )
+    return [
+        {
+            "id": a.id,
+            "restaurant_id": a.restaurant_id,
+            "competitor_id": a.competitor_id,
+            "competitor_name": comp_names.get(a.competitor_id, f"Competitor {a.competitor_id}"),
+            "sync_run_id": a.sync_run_id,
+            "aspect": a.aspect,
+            "cluster_count": a.cluster_count,
+            "window_days": a.window_days,
+            "summary": a.summary,
+            "cited_review_ids": a.cited_review_ids or [],
+            "status": a.status,
+            "created_at": a.created_at,
+        }
+        for a in alerts
+    ]
+
+
+@router.patch("/strike-alerts/{alert_id}", response_model=StrikeAlertResponse)
+def update_strike_alert_status(
+    restaurant_id: int,
+    alert_id: int,
+    payload: StrikeAlertStatusRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(view_roles),
+) -> dict:
+    restaurant = _restaurant_for(db, restaurant_id, user)
+    alert = (
+        db.query(CompetitorStrikeAlert)
+        .filter(CompetitorStrikeAlert.id == alert_id, CompetitorStrikeAlert.restaurant_id == restaurant.id)
+        .first()
+    )
+    if alert is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Strike alert not found")
+    alert.status = payload.status
+    db.commit()
+    db.refresh(alert)
+    comp = db.query(Restaurant).filter(Restaurant.id == alert.competitor_id).first()
+    return {
+        "id": alert.id,
+        "restaurant_id": alert.restaurant_id,
+        "competitor_id": alert.competitor_id,
+        "competitor_name": comp.name if comp else f"Competitor {alert.competitor_id}",
+        "sync_run_id": alert.sync_run_id,
+        "aspect": alert.aspect,
+        "cluster_count": alert.cluster_count,
+        "window_days": alert.window_days,
+        "summary": alert.summary,
+        "cited_review_ids": alert.cited_review_ids or [],
+        "status": alert.status,
+        "created_at": alert.created_at,
+    }
