@@ -147,3 +147,39 @@ class Notification(Base):
 
     # Relationships
     review = relationship("Review")
+
+
+class CompetitorPlaybook(Base):
+    """Cached Gap-to-Win competitive playbook for one restaurant."""
+    __tablename__ = "competitor_playbooks"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False, index=True)
+    window_days = Column(Integer, nullable=False, default=60)
+    competitor_ids_hash = Column(String(64), nullable=False)
+    review_count_snapshot = Column(Integer, nullable=False, default=0)
+    model = Column(String(100), nullable=False, default="gpt-4o-mini")
+    result_json = Column(JSON, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    restaurant = relationship("Restaurant")
+
+
+class CompetitorStrikeAlert(Base):
+    """Post-sync alert when a pinned competitor receives a cluster of low-rated reviews on one aspect."""
+    __tablename__ = "competitor_strike_alerts"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False, index=True)
+    competitor_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False, index=True)
+    sync_run_id = Column(Integer, ForeignKey("sync_runs.id", ondelete="SET NULL"), nullable=True, index=True)
+    aspect = Column(String(50), nullable=False)
+    cluster_count = Column(Integer, nullable=False)
+    window_days = Column(Integer, nullable=False, default=7)
+    summary = Column(Text, nullable=False)
+    cited_review_ids = Column(JSON, nullable=False, default=list)
+    status = Column(String(20), nullable=False, default="UNREAD")  # UNREAD, ACTIONED, DISMISSED
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    restaurant = relationship("Restaurant", foreign_keys=[restaurant_id])
+    competitor = relationship("Restaurant", foreign_keys=[competitor_id])

@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models import Restaurant, Review, SyncTarget, SyncRun
-from app.services.notifications import notify_bad_reviews
+from app.services.notifications import detect_and_record_strike_alerts, notify_bad_reviews
 from app.services.review_quality import detect_review
 
 logger = logging.getLogger(__name__)
@@ -207,5 +207,6 @@ def execute_sync_job(db: Session, target_id: Optional[int] = None) -> SyncRun:
 
     if sync_run.status == "COMPLETED":
         notify_bad_reviews(db, new_reviews, sync_run.id)
+        detect_and_record_strike_alerts(db, new_reviews, sync_run.id)
 
     return sync_run

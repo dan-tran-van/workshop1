@@ -36,13 +36,15 @@ workshop1/
 │   ├── app/
 │   │   ├── config.py         # Pydantic BaseSettings (.env loading)
 │   │   ├── database.py       # Engine, SessionLocal, get_db dependency
-│   │   ├── models.py         # SQLAlchemy ORM models (restaurants, reviews, analyses, sync_*, notifications)
+│   │   ├── models.py         # SQLAlchemy ORM models (restaurants, reviews, analyses, competitor_*, sync_*, notifications)
 │   │   ├── schemas.py        # Pydantic request/response & analysis payload models
 │   │   ├── main.py           # FastAPI app instance, CORS middleware, router registration
-│   │   ├── routers/          # Route handlers (auth.py, restaurants.py, reviews.py, sync.py, notifications.py)
-│   │   └── services/         # Business logic (analysis.py, auth.py, sync.py, notifications.py)
+│   │   ├── routers/          # Route handlers (auth.py, restaurants.py, reviews.py, competitors.py, sync.py, notifications.py)
+│   │   └── services/         # Business logic (analysis.py, auth.py, chat.py, competitors.py, llm.py, notifications.py, playbook.py, price_power.py, sync.py, vector_store.py)
 │   ├── tests/
 │   │   ├── test_api.py       # API acceptance and integration tests
+│   │   ├── test_playbook.py  # Phase 1 Gap-to-Win Playbook & media tests
+│   │   ├── test_price_power_and_strikes.py # Phase 2 Price-Power & Strike Alerts tests
 │   │   └── test_rbac.py      # Role-based access tests
 │   ├── seed.py               # Seed script with realistic restaurant & review data
 │   ├── requirements.txt      # Python dependencies

@@ -10,6 +10,10 @@ Backend storage architecture and SQL-vector migration guide: [Pinecone vector st
 
 Manager Chatbot (`POST /restaurants/{id}/chat`): [architecture, RAG retrieval, fallback flow, and API reference](docs/manager-chatbot.md).
 
+Gap-to-Win Playbook & Social Media Visuals (`POST /restaurants/{id}/competitors/playbook`, `/playbook/media`): [LangGraph Dual-RAG architecture, Docker setup, user story, and frontend guide](docs/gap-to-win-playbook.md).
+
+Menu Price-Power Radar & Strike Alerts (`GET /restaurants/{id}/competitors/price-power`, `/strike-alerts`): [perceived-value arbitrage, sync-triggered alerts, and frontend guide](docs/price-power-and-strike-alerts.md).
+
 ---
 
 ## Table of Contents

@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     TTS_MODEL: str = "kokoro"
     TTS_VOICE: str = "af_heart"
     OPENAI_EMBEDDING_MODEL: str = "text-embedding-3-small"
+    OPENAI_IMAGE_MODEL: str = "gpt-image-2.6"
     PINECONE_API_KEY: str = ""
     PINECONE_INDEX_NAME: str = ""
     PINECONE_NAMESPACE: str = "review-embeddings"
