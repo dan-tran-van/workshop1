@@ -78,3 +78,46 @@ export type GapExplanation = {
   }[];
   model: string;
 };
+
+export type PlaybookTone = "hospitality" | "celebratory" | "storytelling" | "value_focused" | "playful" | "confident";
+export type PlaybookChannel = "GOOGLE_POST" | "SOCIAL_CAPTION" | "MENU_CALLOUT";
+
+export type Playbook = {
+  restaurant_id: number;
+  window_days: number;
+  generated_at: string;
+  cached: boolean;
+  model: string;
+  rival_weaknesses: {
+    aspect: string;
+    competitor_id: number;
+    competitor_name: string;
+    score_gap: number;
+    shift_or_dish_pattern: string;
+    summary: string;
+    cited_review_ids: number[];
+  }[];
+  operational_moves: {
+    title: string;
+    target_aspect: string;
+    action: string;
+    expected_impact: string;
+  }[];
+  marketing_assets: {
+    channel: PlaybookChannel;
+    headline: string;
+    body: string;
+    overlay_text: string;
+    image_prompt: string;
+    cited_own_review_ids: number[];
+  }[];
+  evidence: {
+    review_id: number;
+    restaurant_id: number;
+    restaurant_name: string;
+    rating: number;
+    text: string;
+    published_at: string;
+    side: "RIVAL" | "OWN";
+  }[];
+};

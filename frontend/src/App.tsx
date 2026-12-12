@@ -753,6 +753,7 @@ function Dashboard({ currentUser, onSignOut }: { currentUser: AuthUser; onSignOu
               restaurants={restaurants}
               initialRestaurantId={selectedId}
               request={request}
+              requestBlob={requestBlob}
             />
           )}
 
