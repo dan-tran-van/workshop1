@@ -889,7 +889,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .mk-steps li { padding: 26px; background: #fff; border-radius: 14px; }
 .mk-step-number { display: grid; width: 34px; height: 34px; place-items: center; color: #fff; background: var(--green); border-radius: 50%; font-weight: 700; }
 
-.mk-teaser-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 380px)); justify-content: center; gap: 22px; }
+.mk-teaser-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; }
 .mk-teaser { display: grid; gap: 10px; padding: 28px; background: #fff; border: 1px solid #e6ebe6; border-radius: 16px; }
 .mk-teaser.highlighted { border: 2px solid var(--green); }
 .mk-teaser h3 { margin: 0; }

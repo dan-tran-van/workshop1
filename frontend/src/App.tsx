@@ -301,7 +301,7 @@ function App() {
     }
     if (publicRoute.name === "pricing") return <PricingPage params={publicRoute.params} loadPlans={loadPlanCatalogue} />;
     if (publicRoute.name === "signup") return <SignupFlow key={publicRoute.params.toString()} params={publicRoute.params} loadPlans={loadPlanCatalogue} />;
-    return <LandingPage />;
+    return <LandingPage loadPlans={loadPlanCatalogue} />;
   }
   return <Dashboard currentUser={user} demoAccountId={demoId} onSignOut={signOut} />;
 }
