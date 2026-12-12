@@ -109,7 +109,7 @@ export function PricingPage({ params, loadPlans }: PricingPageProps) {
             })}
             <article className="mk-plan" aria-label="Business plan">
               <h2>Business</h2>
-              <p className="mk-plan-tagline">For teams that need unlimited analyses and more social visuals.</p>
+              <p className="mk-plan-tagline">Unlimited analyses<br />and more social visuals.</p>
               <p className="mk-plan-price" data-testid="price-business">${businessPrice}<span>/mo</span></p>
               <p className="mk-plan-billing">Placeholder monthly price</p>
               <a className="button button-secondary mk-button-lg mk-plan-cta" href={comparisonHref} onClick={onPricingClick}>Compare Business features</a>
