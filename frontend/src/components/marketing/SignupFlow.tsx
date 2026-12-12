@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { ArrowLeft, Check, CircleCheck, Info, LoaderCircle, ShieldCheck, Waves } from "lucide-react";
-import { getPlan, isPlanId, PLANS, planPrice, type BillingCycle, type PlanId } from "../../data/plans";
+import { BUSINESS_TIER, SIGNUP_PLANS, getPlan, isPlanId, planPrice, type BillingCycle, type Plan, type PlanCatalogueLoader, type PlanId } from "../../data/plans";
 import { createDemoAccount, findDemoAccountByEmail, simulateLatency, type DemoAccount } from "../../demo/accounts";
 import { navigate } from "../../utils/publicRoute";
+import { usePlanCatalogue } from "./usePlanCatalogue";
 
 type Step = "account" | "plan" | "payment" | "success";
 
@@ -30,7 +31,7 @@ function formatDate(value: string): string {
   return new Date(value).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" });
 }
 
-export function SignupFlow({ params }: { params: URLSearchParams }) {
+export function SignupFlow({ params, loadPlans }: { params: URLSearchParams; loadPlans: PlanCatalogueLoader }) {
   const initialPlan = params.get("plan");
   const initialBilling = params.get("billing");
   const [step, setStep] = useState<Step>("account");
@@ -42,10 +43,21 @@ export function SignupFlow({ params }: { params: URLSearchParams }) {
   const [subscription, setSubscription] = useState<DemoAccount | null>(null);
   const [submitError, setSubmitError] = useState("");
 
+  const catalogue = usePlanCatalogue(loadPlans);
   const plan = getPlan(planId);
-  const price = planPrice(plan, billing);
-  const steps: Step[] = planId === "pro" ? ["account", "plan", "payment"] : ["account", "plan"];
+  const businessTrial = planId === "business";
+  const hasTrial = plan.trialDays > 0;
+  const effectiveBilling = businessTrial ? "monthly" : billing;
+  const price = signupPrice(plan);
+  const steps: Step[] = hasTrial ? ["account", "plan", "payment"] : ["account", "plan"];
   const stepLabels: Record<Step, string> = { account: "Account", plan: "Plan", payment: "Payment", success: "Done" };
+
+  function signupPrice(option: Plan) {
+    if (option.id === "business") {
+      return catalogue.find(({ plan }) => plan === BUSINESS_TIER.id)?.price_usd_per_month ?? option.monthlyPrice;
+    }
+    return planPrice(option, billing);
+  }
 
   function update(field: keyof AccountForm, value: string) {
     setForm((current) => ({ ...current, [field]: value }));
@@ -65,7 +77,7 @@ export function SignupFlow({ params }: { params: URLSearchParams }) {
     setSubmitError("");
     try {
       await simulateLatency();
-      const account = await createDemoAccount({ ...form, planId, billing });
+      const account = await createDemoAccount({ ...form, planId, billing: effectiveBilling });
       setSubscription(account);
       setStep("success");
     } catch (error) {
@@ -76,7 +88,7 @@ export function SignupFlow({ params }: { params: URLSearchParams }) {
   }
 
   function continueFromPlan() {
-    if (planId === "pro") setStep("payment");
+    if (hasTrial) setStep("payment");
     else void complete();
   }
 
@@ -127,19 +139,19 @@ export function SignupFlow({ params }: { params: URLSearchParams }) {
             <span className="section-kicker">CHOOSE A PLAN</span>
             <h1>Pick your plan</h1>
             <p>You can change plans at any time.</p>
-            <div className="mk-billing-toggle mk-billing-toggle-sm" role="group" aria-label="Billing cycle">
+            {!businessTrial && <div className="mk-billing-toggle mk-billing-toggle-sm" role="group" aria-label="Billing cycle">
               <button type="button" aria-pressed={billing === "monthly"} className={billing === "monthly" ? "active" : undefined} onClick={() => setBilling("monthly")}>Monthly</button>
               <button type="button" aria-pressed={billing === "annual"} className={billing === "annual" ? "active" : undefined} onClick={() => setBilling("annual")}>Annual <span className="mk-save">-20%</span></button>
-            </div>
+            </div>}
             <div className="mk-plan-options" role="radiogroup" aria-label="Plan">
-              {PLANS.map((option) => (
+              {SIGNUP_PLANS.map((option) => (
                 <label key={option.id} className={`mk-plan-option${option.id === planId ? " selected" : ""}`}>
                   <input type="radio" name="plan" value={option.id} checked={option.id === planId} onChange={() => setPlanId(option.id)} />
                   <span className="mk-plan-option-body">
                     <strong>{option.name}</strong>
                     <span>{option.tagline}</span>
                   </span>
-                  <span className="mk-plan-option-price">${planPrice(option, billing)}<small>/mo</small></span>
+                  <span className="mk-plan-option-price">${signupPrice(option)}<small>/mo</small></span>
                 </label>
               ))}
             </div>
@@ -148,7 +160,7 @@ export function SignupFlow({ params }: { params: URLSearchParams }) {
               <button type="button" className="button button-secondary" onClick={() => setStep("account")}><ArrowLeft size={14} /> Back</button>
               <button type="button" className="button button-primary" onClick={continueFromPlan} disabled={submitting}>
                 {submitting && <LoaderCircle size={15} className="spin" />}
-                {planId === "pro" ? "Continue to payment" : "Create free account"}
+                {hasTrial ? businessTrial ? "Review trial" : "Continue to payment" : "Create free account"}
               </button>
             </div>
           </>
@@ -157,23 +169,23 @@ export function SignupFlow({ params }: { params: URLSearchParams }) {
         {step === "payment" && (
           <>
             <span className="section-kicker">CHECKOUT</span>
-            <h1>Confirm your Pro trial</h1>
+            <h1>Confirm your {plan.name} trial</h1>
             <div className="mk-demo-notice" role="note">
               <Info size={16} />
               <span><b>Demo mode:</b> no card is charged and no payment details are collected.</span>
             </div>
             <dl className="mk-summary">
-              <div><dt>Plan</dt><dd>{plan.name} ({billing === "annual" ? "annual" : "monthly"})</dd></div>
-              <div><dt>Price</dt><dd>${price}/mo{billing === "annual" ? `, billed $${price * 12}/yr` : ""}</dd></div>
+              <div><dt>Plan</dt><dd>{plan.name} ({effectiveBilling})</dd></div>
+              <div><dt>{businessTrial ? "Placeholder price" : "Price"}</dt><dd>${price}/mo{effectiveBilling === "annual" ? `, billed $${price * 12}/yr` : ""}</dd></div>
               <div><dt>Free trial</dt><dd>{plan.trialDays} days</dd></div>
               <div><dt>Due today</dt><dd><b>$0.00</b></dd></div>
             </dl>
-            <p className="mk-secure"><ShieldCheck size={14} /> You can cancel anytime before the trial ends.</p>
+            <p className="mk-secure"><ShieldCheck size={14} /> {businessTrial ? `Your demo switches to Free after ${plan.trialDays} days.` : "You can cancel anytime before the trial ends."}</p>
             {submitError && <p className="mk-field-error" role="alert">{submitError}</p>}
             <div className="mk-step-actions">
               <button type="button" className="button button-secondary" onClick={() => setStep("plan")} disabled={submitting}><ArrowLeft size={14} /> Back</button>
               <button type="button" className="button button-primary" onClick={() => void complete()} disabled={submitting}>
-                {submitting && <LoaderCircle size={15} className="spin" />}Confirm subscription
+                {submitting && <LoaderCircle size={15} className="spin" />}{businessTrial ? plan.cta : "Confirm subscription"}
               </button>
             </div>
           </>
@@ -184,13 +196,13 @@ export function SignupFlow({ params }: { params: URLSearchParams }) {
             <CircleCheck size={44} className="mk-success-icon" />
             <h1>You're all set, {subscription.fullName.split(/\s+/)[0]}!</h1>
             <p>
-              {subscription.planId === "pro"
-                ? `Your Pro trial for ${subscription.restaurantName} is active until ${formatDate(subscription.trialEndsAt ?? subscription.createdAt)}.`
+              {subscription.trialEndsAt
+                ? `Your ${getPlan(subscription.planId).name} trial for ${subscription.restaurantName} is active until ${formatDate(subscription.trialEndsAt)}.`
                 : `${subscription.restaurantName} is on the Free plan.`}
             </p>
             <dl className="mk-summary">
               <div><dt>Account</dt><dd>{subscription.email}</dd></div>
-              <div><dt>Plan</dt><dd>{getPlan(subscription.planId).name}{subscription.planId === "pro" ? " trial" : ""}</dd></div>
+              <div><dt>Plan</dt><dd>{getPlan(subscription.planId).name}{subscription.trialEndsAt ? " trial" : ""}</dd></div>
             </dl>
             <p className="mk-demo-hint">Demo account: it lives in this browser only. Sign in with your email and password to open your demo workspace.</p>
             <button type="button" className="button button-primary auth-submit" onClick={() => navigate("/login")}>Continue to sign in</button>

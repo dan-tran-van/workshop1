@@ -1,4 +1,4 @@
-export type PlanId = "free" | "pro";
+export type PlanId = "free" | "pro" | "business";
 export type BillingCycle = "monthly" | "annual";
 
 export type Plan = {
@@ -6,14 +6,14 @@ export type Plan = {
   name: string;
   tagline: string;
   monthlyPrice: number;
-  annualMonthlyPrice: number;
+  annualMonthlyPrice: number | null;
   trialDays: number;
   cta: string;
   highlighted: boolean;
   features: string[];
 };
 
-export const PLANS: Plan[] = [
+export const PLANS: (Plan & { annualMonthlyPrice: number })[] = [
   {
     id: "free",
     name: "Free",
@@ -52,7 +52,20 @@ export const PLANS: Plan[] = [
   },
 ];
 
-export const BUSINESS_TIER = { id: "BUSINESS", name: "Business", monthlyPrice: 149 } as const;
+export const BUSINESS_PLAN: Plan = {
+  id: "business",
+  name: "Business",
+  tagline: "Unlimited analyses and more social visuals.",
+  monthlyPrice: 149,
+  annualMonthlyPrice: null,
+  trialDays: 3,
+  cta: "Start 3-day trial",
+  highlighted: false,
+  features: [],
+};
+
+export const SIGNUP_PLANS = [...PLANS, BUSINESS_PLAN];
+export const BUSINESS_TIER = { id: "BUSINESS", name: BUSINESS_PLAN.name, monthlyPrice: BUSINESS_PLAN.monthlyPrice } as const;
 
 export const PRICING_TIERS = [
   { id: "FREE", name: "Free", monthlyPrice: getPlan("free").monthlyPrice },
@@ -70,6 +83,8 @@ export type CataloguePlan = {
   features: { feature: string; included: boolean }[];
   quotas: { metric: string; limit: number | null }[];
 };
+
+export type PlanCatalogueLoader = (signal: AbortSignal) => Promise<{ plans: CataloguePlan[] }>;
 
 type ComparisonRow = {
   label: string;
@@ -114,13 +129,13 @@ export function comparisonLabel(row: ComparisonRow, tierIndex: number, plan?: Ca
 }
 
 export function getPlan(id: PlanId): Plan {
-  return PLANS.find((plan) => plan.id === id) ?? PLANS[0];
+  return SIGNUP_PLANS.find((plan) => plan.id === id) ?? PLANS[0];
 }
 
 export function planPrice(plan: Plan, billing: BillingCycle): number {
-  return billing === "annual" ? plan.annualMonthlyPrice : plan.monthlyPrice;
+  return billing === "annual" ? plan.annualMonthlyPrice ?? plan.monthlyPrice : plan.monthlyPrice;
 }
 
 export function isPlanId(value: string | null | undefined): value is PlanId {
-  return value === "free" || value === "pro";
+  return SIGNUP_PLANS.some((plan) => plan.id === value);
 }

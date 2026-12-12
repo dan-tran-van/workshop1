@@ -83,16 +83,16 @@ test("the comparison uses current prices and quotas from the public catalogue", 
       }] },
     });
   });
-  await page.goto("/#/pricing?billing=annual");
+  await page.goto("/#/pricing?billing=annual&section=compare");
   const business = page.getByRole("article", { name: "Business plan" });
   await expect(business.getByTestId("price-business")).toHaveText("$159/mo");
-  await expect(business.getByText("Assigned by a workspace administrator.")).toBeVisible();
-  await business.getByRole("link", { name: "Compare Business features" }).press("Enter");
-  await expect(page).toHaveURL(/billing=annual&section=compare$/);
   await expect(page.getByRole("heading", { name: "Compare plans" })).toBeFocused();
   const table = page.getByRole("table", { name: "Compare plans" });
   await expect(table.getByRole("columnheader", { name: "Business $159/mo" })).toBeVisible();
   await expect(table.getByRole("cell", { name: "3,600 (about 120 a day)" })).toBeVisible();
+  await business.getByRole("link", { name: "Start 3-day trial" }).click();
+  await fillAccount(page);
+  await expect(page.getByRole("radio", { name: /Business.*159/ })).toBeChecked();
 });
 
 test("both plans can be compared on a phone and public pages reflow at 320 pixels", async ({ page }) => {
@@ -164,4 +164,35 @@ test("pro signup goes through mocked checkout and starts a trial", async ({ page
   const [stored] = await page.evaluate(() => JSON.parse(window.localStorage.getItem("gather-demo-accounts") ?? "[]"));
   expect(stored).toMatchObject({ planId: "pro", billing: "annual" });
   expect(stored.trialEndsAt).toBeTruthy();
+});
+
+test("Business starts a 3-day demo trial and switches to Free when it expires", async ({ page }) => {
+  const threeDays = 3 * 86_400_000;
+  await page.clock.install({ time: new Date("2026-05-12T12:00:00Z") });
+  await page.goto("/#/pricing?billing=annual");
+  const business = page.getByRole("article", { name: "Business plan" });
+  await business.getByRole("link", { name: "Start 3-day trial" }).click();
+  await fillAccount(page);
+  await expect(page.getByRole("radio", { name: /Business/ })).toBeChecked();
+  await expect(page.getByRole("group", { name: "Billing cycle" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Review trial" }).click();
+  await expect(page.getByRole("heading", { name: "Confirm your Business trial" })).toBeVisible();
+  await expect(page.getByText("3 days", { exact: true })).toBeVisible();
+  await expect(page.getByText("$0.00", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Start 3-day trial" }).click();
+  await expect(page.getByText(/Your Business trial for Hearth & Honey is active until/)).toBeVisible();
+
+  const [stored] = await page.evaluate(() => JSON.parse(window.localStorage.getItem("gather-demo-accounts") ?? "[]"));
+  expect(stored).toMatchObject({ planId: "business", billing: "monthly" });
+  expect(Date.parse(stored.trialEndsAt) - Date.parse(stored.createdAt)).toBe(threeDays);
+
+  await page.getByRole("button", { name: "Continue to sign in" }).click();
+  await page.getByLabel("Email").fill("jamie@example.com");
+  await page.getByLabel("Password").fill("demo-password-1");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.locator(".plan-badge")).toHaveText("Business trial");
+  await page.clock.fastForward(threeDays);
+  await expect(page.locator(".plan-badge")).toHaveText("Free plan");
+  await page.reload();
+  await expect(page.locator(".plan-badge")).toHaveText("Free plan");
 });

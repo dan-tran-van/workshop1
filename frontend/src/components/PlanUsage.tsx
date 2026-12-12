@@ -47,9 +47,9 @@ export function PlanUsagePage({ account, locationCount, onUpgrade }: {
       <section className="panel plan-summary-panel">
         <div>
           <span className="section-kicker">CURRENT PLAN</span>
-          <h2 data-testid="current-plan">{plan.name}{account.planId === "pro" && account.trialEndsAt ? " trial" : ""}</h2>
+          <h2 data-testid="current-plan">{plan.name}{account.trialEndsAt ? " trial" : ""}</h2>
           <p>
-            {account.planId === "pro" && account.trialEndsAt
+            {account.trialEndsAt
               ? `Trial ends ${formatDate(account.trialEndsAt)}. Demo mode: no payment is collected.`
               : "Free forever. Upgrade any time for more locations and unlimited analysis."}
           </p>

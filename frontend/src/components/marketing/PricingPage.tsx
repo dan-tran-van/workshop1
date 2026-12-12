@@ -1,10 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
-import { BUSINESS_TIER, PLAN_COMPARISON, PLANS, PRICING_TIERS, comparisonLabel, getPlan, planPrice, type BillingCycle, type CataloguePlan } from "../../data/plans";
+import { useLayoutEffect, useRef, type MouseEvent } from "react";
+import { BUSINESS_PLAN, BUSINESS_TIER, PLAN_COMPARISON, PLANS, PRICING_TIERS, comparisonLabel, getPlan, planPrice, type BillingCycle, type PlanCatalogueLoader } from "../../data/plans";
 import { PublicFooter, PublicHeader } from "./PublicHeader";
+import { usePlanCatalogue } from "./usePlanCatalogue";
 
 const FAQ = [
   { q: "Is the Free plan really free?", a: "Yes. The Free plan has no time limit and never asks for a card." },
   { q: "What happens after the Pro trial?", a: "The 14-day trial is simulated. It never starts a paid subscription." },
+  { q: "What happens after the Business trial?", a: `After ${BUSINESS_PLAN.trialDays} days, your demo workspace switches to Free. No payment is collected.` },
   { q: "Can I try Pro from a Free workspace?", a: "Yes. Open Plan & usage in your Free workspace to start a demo Pro trial." },
   { q: "Do I need a card to try Pro?", a: "No. Demo checkout shows the selected price and billing cycle without collecting payment details." },
 ];
@@ -17,36 +19,23 @@ function focusHeading(heading: HTMLHeadingElement | null, compare: boolean) {
 
 type PricingPageProps = {
   params: URLSearchParams;
-  loadPlans: (signal: AbortSignal) => Promise<{ plans: CataloguePlan[] }>;
+  loadPlans: PlanCatalogueLoader;
 };
 
 export function PricingPage({ params, loadPlans }: PricingPageProps) {
   const billing = params.get("billing") === "annual" ? "annual" : "monthly";
   const compare = params.get("section") === "compare";
   const pricingHref = billing === "annual" ? "#/pricing?billing=annual" : "#/pricing";
-  const comparisonHref = billing === "annual" ? "#/pricing?billing=annual&section=compare" : "#/pricing?section=compare";
   const pricingHeading = useRef<HTMLHeadingElement>(null);
   const comparisonHeading = useRef<HTMLHeadingElement>(null);
   const proPrice = planPrice(getPlan("pro"), billing);
-  const [catalogue, setCatalogue] = useState<CataloguePlan[]>([]);
+  const catalogue = usePlanCatalogue(loadPlans);
   const plansByTier = new Map(catalogue.map((plan) => [plan.plan, plan]));
   const tiers = PRICING_TIERS.map((tier) => ({
     ...tier,
     plan: plansByTier.get(tier.id),
   }));
   const businessPrice = plansByTier.get(BUSINESS_TIER.id)?.price_usd_per_month ?? BUSINESS_TIER.monthlyPrice;
-
-  useEffect(() => {
-    const controller = new AbortController();
-    loadPlans(controller.signal)
-      .then(({ plans }) => {
-        if (!controller.signal.aborted && Array.isArray(plans)) setCatalogue(plans);
-      })
-      .catch(() => {
-        // The standalone demo keeps the published comparison if the API is unavailable.
-      });
-    return () => controller.abort();
-  }, [loadPlans]);
 
   useLayoutEffect(() => {
     focusHeading(compare ? comparisonHeading.current : pricingHeading.current, compare);
@@ -65,7 +54,7 @@ export function PricingPage({ params, loadPlans }: PricingPageProps) {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     if (event.currentTarget.hash !== window.location.hash) return;
     event.preventDefault();
-    focusHeading(compare ? comparisonHeading.current : pricingHeading.current, compare);
+    focusHeading(pricingHeading.current, false);
   }
 
   return (
@@ -76,7 +65,7 @@ export function PricingPage({ params, loadPlans }: PricingPageProps) {
           <div className="mk-container mk-section-head">
             <span className="section-kicker">PRICING</span>
             <h1 ref={pricingHeading} tabIndex={-1}>Simple pricing for every kitchen</h1>
-            <p>Try Free or Pro in the demo, or compare all three plans below.</p>
+            <p>Compare all three plans and try them in the demo.</p>
             <div className="mk-billing-toggle" role="group" aria-label="Billing cycle">
               <button type="button" aria-pressed={billing === "monthly"} className={billing === "monthly" ? "active" : undefined} onClick={() => selectBilling("monthly")}>Monthly</button>
               <button type="button" aria-pressed={billing === "annual"} className={billing === "annual" ? "active" : undefined} onClick={() => selectBilling("annual")}>Annual <span className="mk-save">Save 20%</span></button>
@@ -112,8 +101,8 @@ export function PricingPage({ params, loadPlans }: PricingPageProps) {
               <p className="mk-plan-tagline">Unlimited analyses<br />and more social visuals.</p>
               <p className="mk-plan-price" data-testid="price-business">${businessPrice}<span>/mo</span></p>
               <p className="mk-plan-billing">Placeholder monthly price</p>
-              <a className="button button-secondary mk-button-lg mk-plan-cta" href={comparisonHref} onClick={onPricingClick}>Compare Business features</a>
-              <p className="mk-plan-disclosure">Assigned by a workspace administrator.</p>
+              <a className="button button-secondary mk-button-lg mk-plan-cta" href={`#/signup?plan=${BUSINESS_PLAN.id}`}>{BUSINESS_PLAN.cta}</a>
+              <p className="mk-plan-disclosure">Demo trial. No payment collected.</p>
             </article>
           </div>
         </section>

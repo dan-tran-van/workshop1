@@ -63,7 +63,7 @@ import { LandingPage } from "./components/marketing/LandingPage";
 import { PricingPage } from "./components/marketing/PricingPage";
 import { SignupFlow } from "./components/marketing/SignupFlow";
 import { usePublicRoute } from "./utils/publicRoute";
-import type { CataloguePlan } from "./data/plans";
+import { getPlan, type CataloguePlan } from "./data/plans";
 import {
   authenticateDemoAccount,
   endDemoSession,
@@ -300,7 +300,7 @@ function App() {
       return <AuthScreen setupRequired={setupRequired} onSignIn={signIn} onBootstrap={bootstrapAdmin} />;
     }
     if (publicRoute.name === "pricing") return <PricingPage params={publicRoute.params} loadPlans={loadPlanCatalogue} />;
-    if (publicRoute.name === "signup") return <SignupFlow key={publicRoute.params.toString()} params={publicRoute.params} />;
+    if (publicRoute.name === "signup") return <SignupFlow key={publicRoute.params.toString()} params={publicRoute.params} loadPlans={loadPlanCatalogue} />;
     return <LandingPage />;
   }
   return <Dashboard currentUser={user} demoAccountId={demoId} onSignOut={signOut} />;
@@ -619,7 +619,7 @@ function Dashboard({ currentUser, demoAccountId: demoId, onSignOut }: { currentU
       await loadRestaurants("");
       setSelectedId(created.id);
     } catch (error) {
-      if (error instanceof QuotaExceededError) {
+      if (error instanceof QuotaExceededError && demoAccount?.planId !== "business") {
         setAddRestaurantOpen(false);
         setUpgradePrompt({ kind: error.kind, message: error.message });
       } else {
@@ -691,7 +691,7 @@ function Dashboard({ currentUser, demoAccountId: demoId, onSignOut }: { currentU
   };
 
   function openAddRestaurant() {
-    if (demoAccount && countDemoLocations(demoAccount.id) >= PLAN_LIMITS[demoAccount.planId].locations) {
+    if (demoAccount && demoAccount.planId !== "business" && countDemoLocations(demoAccount.id) >= PLAN_LIMITS[demoAccount.planId].locations) {
       setUpgradePrompt({ kind: "locations" });
       return;
     }
@@ -718,7 +718,7 @@ function Dashboard({ currentUser, demoAccountId: demoId, onSignOut }: { currentU
             <strong>Restaurant workspace</strong>
             <span>
               {titleCase(currentUser.role)}
-              {demoAccount && <span className={`plan-badge plan-badge-${demoAccount.planId}`}>{demoAccount.planId === "pro" ? "Pro trial" : "Free plan"}</span>}
+              {demoAccount && <span className={`plan-badge plan-badge-${demoAccount.planId}`}>{getPlan(demoAccount.planId).name} {demoAccount.trialEndsAt ? "trial" : "plan"}</span>}
             </span>
           </div>
           <ChevronDown size={15} className="muted-icon" />

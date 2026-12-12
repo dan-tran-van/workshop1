@@ -9,9 +9,12 @@ export type PlanLimits = {
   marketComparison: boolean;
 };
 
+const paidDemoLimits: PlanLimits = { locations: 10, reviewsPerMonth: null, semanticSearch: true, marketComparison: true };
+
 export const PLAN_LIMITS: Record<PlanId, PlanLimits> = {
   free: { locations: 1, reviewsPerMonth: 100, semanticSearch: false, marketComparison: false },
-  pro: { locations: 10, reviewsPerMonth: null, semanticSearch: true, marketComparison: true },
+  pro: paidDemoLimits,
+  business: paidDemoLimits,
 };
 
 export type QuotaKind = "locations" | "reviews" | "marketComparison";

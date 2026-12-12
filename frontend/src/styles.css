@@ -829,7 +829,7 @@ tbody tr:last-child td { border-bottom: 0; }
 /* Marketing: landing, pricing, signup (mocked) */
 .plan-badge { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 999px; font-size: 9px; font-weight: 700; }
 .plan-badge-free { color: #5d6861; background: #eef1ee; }
-.plan-badge-pro { color: #fff; background: var(--green); }
+.plan-badge-pro, .plan-badge-business { color: #fff; background: var(--green); }
 
 .mk-page { --mk-muted: #636e67; min-height: 100vh; color: var(--ink); background: #f7f8f6; }
 .mk-container { width: min(100%, 1160px); margin: 0 auto; padding: 0 24px; }

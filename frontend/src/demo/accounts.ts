@@ -74,10 +74,18 @@ export function findDemoAccountByEmail(email: string): DemoAccount | null {
 
 export function getDemoAccount(id: number): DemoAccount | null {
   const account = readAccounts().find((item) => item.id === id) ?? null;
-  if (account && account.usage.period !== currentPeriod()) {
-    return saveDemoAccount({ ...account, usage: { period: currentPeriod(), reviewsAnalyzed: 0 } });
-  }
-  return account;
+  if (!account) return null;
+
+  const now = new Date();
+  const period = currentPeriod(now);
+  const expired = account.planId === "business" && account.trialEndsAt !== null && Date.parse(account.trialEndsAt) <= now.getTime();
+  if (!expired && account.usage.period === period) return account;
+
+  return saveDemoAccount({
+    ...account,
+    ...(expired ? { planId: "free", billing: "monthly", trialEndsAt: null } : {}),
+    usage: account.usage.period === period ? account.usage : { period, reviewsAnalyzed: 0 },
+  });
 }
 
 export function saveDemoAccount(account: DemoAccount): DemoAccount {
@@ -114,7 +122,7 @@ export async function createDemoAccount(input: NewDemoAccount): Promise<DemoAcco
     passwordHash: await hashPassword(input.password),
     restaurantName: input.restaurantName.trim(),
     planId: input.planId,
-    billing: input.billing,
+    billing: plan.annualMonthlyPrice === null ? "monthly" : input.billing,
     createdAt: now.toISOString(),
     trialEndsAt: plan.trialDays > 0 ? new Date(now.getTime() + plan.trialDays * 86_400_000).toISOString() : null,
     usage: { period: currentPeriod(now), reviewsAnalyzed: 0 },
@@ -132,7 +140,7 @@ export async function authenticateDemoAccount(email: string, password: string): 
 
 export function upgradeDemoAccount(id: number): DemoAccount | null {
   const account = getDemoAccount(id);
-  if (!account || account.planId === "pro") return account;
+  if (!account || account.planId !== "free") return account;
   const pro = getPlan("pro");
   return saveDemoAccount({
     ...account,
@@ -181,5 +189,11 @@ export function useDemoAccount(id: number | null): DemoAccount | null {
     window.addEventListener(ACCOUNT_EVENT, onChange);
     return () => window.removeEventListener(ACCOUNT_EVENT, onChange);
   }, [id]);
+
+  useEffect(() => {
+    if (account?.id !== id || account.planId !== "business" || !account.trialEndsAt) return;
+    const timeout = window.setTimeout(() => setAccount(getDemoAccount(account.id)), Math.max(0, Date.parse(account.trialEndsAt) - Date.now()));
+    return () => window.clearTimeout(timeout);
+  }, [account, id]);
   return account;
 }
