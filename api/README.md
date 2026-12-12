@@ -74,11 +74,12 @@ to that owner. Failed analysis requests do not create history entries.
 
 ### Using Docker Compose (Quickest)
 
-From the project root:
+From the project root, copy `.env.example` to `.env` if needed and configure `AUTH_SECRET_KEY` and `AUTH_BOOTSTRAP_KEY`. Start Docker Desktop before running these commands. The [Docker run guide](../docs/docker.md) covers first-time setup, demo data, optional profiles, and troubleshooting.
 
 ```bash
-# 1. Start backend with live hot-reloading
-docker compose up --build
+# 1. Start API and frontend with live hot-reloading
+docker compose up -d --build
+docker compose ps
 
 # 2. In another terminal, seed initial data
 docker compose run --rm seed
