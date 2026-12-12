@@ -182,8 +182,8 @@ flowchart TD
 
 ---
 
-## Future Subscription & Metering Hooks
+## Subscription & Metering Hooks
 
-When adding subscription tiers or feature gating later:
+Implemented in `docs/feature-gating.md` (`require_feature("competitor_playbook")`, `require_feature("playbook_media")`, `metered(...)`). Original design notes:
 - **Router-Level Gating**: Add a FastAPI dependency (e.g. `Depends(require_feature("competitor_playbook"))` and `Depends(require_feature("playbook_media"))`) alongside `view_roles` in `api/app/routers/competitors.py`—no changes are needed inside `app/services/playbook.py`.
 - **Recommended Metering**: Meter uncached `POST /competitors/playbook/media` (`gpt-image-2.6`) calls and `force_refresh=true` playbook regenerations; cached `competitor_playbooks` reads and in-memory media hits cost \$0.

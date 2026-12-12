@@ -8,6 +8,7 @@ from sqlalchemy import func
 from app.database import get_db
 from app.models import Restaurant, Review, Analysis, AnalysisRun, User
 from app.routers.auth import ensure_restaurant_access, get_current_user, require_roles
+from app.routers.gating import metered, require_feature
 from app.schemas import (
     RestaurantResponse,
     RestaurantDetailResponse,
@@ -19,6 +20,7 @@ from app.schemas import (
 )
 from app.services.analysis import get_or_run_restaurant_analysis
 from app.services.chat import answer_manager_question
+from app.services.entitlements import Entitlement
 from app.services.tts import (
     TTSModelLoadingError,
     TTSNotConfiguredError,
@@ -122,27 +124,38 @@ def run_restaurant_analysis(
     request: TriggerAnalysisRequest = TriggerAnalysisRequest(),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    gate: Entitlement = Depends(require_feature("analysis")),
 ):
     restaurant = db.query(Restaurant).filter(Restaurant.id == restaurant_id).first()
     if restaurant is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Restaurant not found")
     ensure_restaurant_access(restaurant, current_user)
-    try:
-        analysis = get_or_run_restaurant_analysis(
-            db=db,
-            restaurant_id=restaurant_id,
-            force_refresh=request.force_refresh,
-            requested_model=request.model
-        )
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
-    except HTTPException:
-        raise
-    except Exception:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to analyze restaurant"
-        )
+    previous_id = (
+        db.query(Analysis.id)
+        .filter(Analysis.restaurant_id == restaurant_id)
+        .order_by(Analysis.created_at.desc())
+        .limit(1)
+        .scalar()
+    )
+    # Only fresh LLM/heuristic runs consume quota; a cache hit returns the existing row and is refunded.
+    with metered(db, gate, "analyses") as slot:
+        try:
+            analysis = get_or_run_restaurant_analysis(
+                db=db,
+                restaurant_id=restaurant_id,
+                force_refresh=request.force_refresh,
+                requested_model=request.model
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to analyze restaurant"
+            )
+        slot.refund = analysis.id == previous_id
 
     try:
         db.add(AnalysisRun(user_id=current_user.id, analysis_id=analysis.id))
@@ -183,22 +196,24 @@ def chat_with_restaurant_assistant(
     payload: ChatRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    gate: Entitlement = Depends(require_feature("chat")),
 ):
     """Answer a manager question grounded in this restaurant's latest analysis and reviews."""
     restaurant = db.query(Restaurant).filter(Restaurant.id == restaurant_id).first()
     if restaurant is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Restaurant not found")
     ensure_restaurant_access(restaurant, current_user)
-    try:
-        return answer_manager_question(db, restaurant_id, payload.message, payload.history)
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    except Exception as exc:
-        logger.exception("Manager chat failed for restaurant %s", restaurant_id)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to answer the question"
-        ) from exc
+    with metered(db, gate, "chat_messages"):
+        try:
+            return answer_manager_question(db, restaurant_id, payload.message, payload.history)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        except Exception as exc:
+            logger.exception("Manager chat failed for restaurant %s", restaurant_id)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to answer the question"
+            ) from exc
 
 
 @router.post("/{restaurant_id}/analyses/{analysis_id}/tts")
@@ -207,6 +222,7 @@ def synthesize_analysis_summary_tts(
     analysis_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    _gate: Entitlement = Depends(require_feature("tts")),
 ):
     restaurant = db.query(Restaurant).filter(Restaurant.id == restaurant_id).first()
     if not restaurant:
