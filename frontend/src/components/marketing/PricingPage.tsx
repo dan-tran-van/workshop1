@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
-import { PLAN_COMPARISON, PLANS, PRICING_TIERS, comparisonLabel, getPlan, planPrice, type BillingCycle, type CataloguePlan } from "../../data/plans";
+import { BUSINESS_TIER, PLAN_COMPARISON, PLANS, PRICING_TIERS, comparisonLabel, getPlan, planPrice, type BillingCycle, type CataloguePlan } from "../../data/plans";
 import { PublicFooter, PublicHeader } from "./PublicHeader";
 
 const FAQ = [
@@ -24,14 +24,17 @@ export function PricingPage({ params, loadPlans }: PricingPageProps) {
   const billing = params.get("billing") === "annual" ? "annual" : "monthly";
   const compare = params.get("section") === "compare";
   const pricingHref = billing === "annual" ? "#/pricing?billing=annual" : "#/pricing";
+  const comparisonHref = billing === "annual" ? "#/pricing?billing=annual&section=compare" : "#/pricing?section=compare";
   const pricingHeading = useRef<HTMLHeadingElement>(null);
   const comparisonHeading = useRef<HTMLHeadingElement>(null);
   const proPrice = planPrice(getPlan("pro"), billing);
   const [catalogue, setCatalogue] = useState<CataloguePlan[]>([]);
+  const plansByTier = new Map(catalogue.map((plan) => [plan.plan, plan]));
   const tiers = PRICING_TIERS.map((tier) => ({
     ...tier,
-    plan: catalogue.find(({ plan }) => plan === tier.id),
+    plan: plansByTier.get(tier.id),
   }));
+  const businessPrice = plansByTier.get(BUSINESS_TIER.id)?.price_usd_per_month ?? BUSINESS_TIER.monthlyPrice;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -62,7 +65,7 @@ export function PricingPage({ params, loadPlans }: PricingPageProps) {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     if (event.currentTarget.hash !== window.location.hash) return;
     event.preventDefault();
-    focusHeading(pricingHeading.current, false);
+    focusHeading(compare ? comparisonHeading.current : pricingHeading.current, compare);
   }
 
   return (
@@ -104,6 +107,14 @@ export function PricingPage({ params, loadPlans }: PricingPageProps) {
                 </article>
               );
             })}
+            <article className="mk-plan" aria-label="Business plan">
+              <h2>Business</h2>
+              <p className="mk-plan-tagline">For teams that need unlimited analyses and more social visuals.</p>
+              <p className="mk-plan-price" data-testid="price-business">${businessPrice}<span>/mo</span></p>
+              <p className="mk-plan-billing">Placeholder monthly price</p>
+              <a className="button button-secondary mk-button-lg mk-plan-cta" href={comparisonHref} onClick={onPricingClick}>Compare Business features</a>
+              <p className="mk-plan-disclosure">Assigned by a workspace administrator.</p>
+            </article>
           </div>
         </section>
 

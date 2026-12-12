@@ -29,6 +29,7 @@ test("pricing billing toggle switches Pro price", async ({ page }) => {
   await annual.click();
   await expect(page.getByTestId("price-pro")).toContainText("$39");
   await expect(page.getByTestId("price-free")).toContainText("$0");
+  await expect(page.getByTestId("price-business")).toContainText("$149/mo");
   await expect(page).toHaveURL(/#\/pricing\?billing=annual$/);
   await expect(annual).toBeFocused();
   await page.getByRole("link", { name: "Start 14-day Pro trial" }).click();
@@ -82,7 +83,13 @@ test("the comparison uses current prices and quotas from the public catalogue", 
       }] },
     });
   });
-  await page.goto("/#/pricing?section=compare");
+  await page.goto("/#/pricing?billing=annual");
+  const business = page.getByRole("article", { name: "Business plan" });
+  await expect(business.getByTestId("price-business")).toHaveText("$159/mo");
+  await expect(business.getByText("Assigned by a workspace administrator.")).toBeVisible();
+  await business.getByRole("link", { name: "Compare Business features" }).press("Enter");
+  await expect(page).toHaveURL(/billing=annual&section=compare$/);
+  await expect(page.getByRole("heading", { name: "Compare plans" })).toBeFocused();
   const table = page.getByRole("table", { name: "Compare plans" });
   await expect(table.getByRole("columnheader", { name: "Business $159/mo" })).toBeVisible();
   await expect(table.getByRole("cell", { name: "3,600 (about 120 a day)" })).toBeVisible();

@@ -52,10 +52,12 @@ export const PLANS: Plan[] = [
   },
 ];
 
+export const BUSINESS_TIER = { id: "BUSINESS", name: "Business", monthlyPrice: 149 } as const;
+
 export const PRICING_TIERS = [
   { id: "FREE", name: "Free", monthlyPrice: getPlan("free").monthlyPrice },
   { id: "PRO", name: "Pro", monthlyPrice: getPlan("pro").monthlyPrice },
-  { id: "BUSINESS", name: "Business", monthlyPrice: 149 },
+  BUSINESS_TIER,
 ] as const;
 
 type PricingTierId = (typeof PRICING_TIERS)[number]["id"];
