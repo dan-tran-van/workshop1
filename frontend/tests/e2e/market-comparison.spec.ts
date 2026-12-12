@@ -1,12 +1,10 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { authenticateTestUser, installApiMocks } from "./fixtures";
 
-type Source = "SUGGESTED" | "PINNED" | "MANUAL";
-
 const basePlaces = [
-  { restaurant_id: 2, name: "Lotus Garden", google_rating: 4.3, user_rating_count: 74, collected_review_count: 6 },
-  { restaurant_id: 3, name: "Quiet Corner Cafe", google_rating: null, user_rating_count: null, collected_review_count: 0 },
-  { restaurant_id: 4, name: "Ember Grill", google_rating: 4.6, user_rating_count: 210, collected_review_count: 9 },
+  { restaurant_id: 2, name: "Lotus Garden", address: "12 Lotus Street", google_rating: 4.3, user_rating_count: 74, collected_review_count: 6 },
+  { restaurant_id: 3, name: "Quiet Corner Cafe", address: "8 Quiet Lane", google_rating: null, user_rating_count: null, collected_review_count: 0 },
+  { restaurant_id: 4, name: "Ember Grill", address: "25 Ember Road", google_rating: 4.6, user_rating_count: 210, collected_review_count: 9 },
 ];
 
 const gapRows = [
@@ -27,49 +25,35 @@ const gapRows = [
   },
 ];
 
-async function installMarketMocks(page: Page, role: "OWNER" | "ANALYST") {
-  const selections = new Map<number, "PINNED" | "DISMISSED" | "MANUAL">();
+async function installMarketMocks(page: Page, role: "OWNER" | "ANALYST", initialSelections: number[] = []) {
+  const selections = new Set(initialSelections);
   const calls: string[] = [];
+  const mutationBodies: (string | null)[] = [];
 
   function competitiveSet() {
-    const kept = basePlaces.filter((place) => ["PINNED", "MANUAL"].includes(selections.get(place.restaurant_id) ?? ""));
-    const suggested = basePlaces.filter((place) => !selections.has(place.restaurant_id));
-    const competitors = [
-      ...kept.map((place) => ({ place, source: selections.get(place.restaurant_id) as Source })),
-      ...suggested.map((place) => ({ place, source: "SUGGESTED" as Source })),
-    ].map(({ place, source }) => ({
+    const competitors = basePlaces.filter((place) => selections.has(place.restaurant_id)).map((place) => ({
       ...place,
-      address: null,
       distance_m: null,
       cuisine: null,
       price_level: null,
-      source,
       scorable: place.collected_review_count > 0,
-      reasons: [
-        ...(place.restaurant_id === 2 ? ["91% similar guest review profile"] : []),
-        source === "PINNED" ? "Pinned by you" : `${place.collected_review_count} collected reviews, compared on the same criteria`,
-      ],
     }));
+    const unscored = competitors.filter((item) => !item.scorable).length;
     return {
       restaurant_id: 1,
       generated_at: "2026-11-21T10:00:00Z",
       competitors,
-      dismissed: basePlaces.filter((place) => selections.get(place.restaurant_id) === "DISMISSED")
-        .map((place) => ({ restaurant_id: place.restaurant_id, name: place.name })),
-      matching_count: competitors.length,
       scored_competitor_count: competitors.filter((item) => item.scorable).length,
-      min_suggestions: 5,
-      max_suggestions: 10,
       can_edit: role === "OWNER",
-      notice: `Only ${competitors.length} matching places were found (target: 5). Try expanding the radius or relaxing the cuisine filter once location and cuisine data are available.`,
-      data_limitations: ["Distance, cuisine and price level are not in the current data, so suggestions are not limited by radius, cuisine or price yet."],
+      notice: unscored ? `${unscored} selected competitor has no collected reviews yet.` : null,
     };
   }
 
   await page.route(/localhost:8000\/restaurants\/\d+\/competitors/, async (route: Route) => {
     const request = route.request();
-    const path = new URL(request.url()).pathname;
-    calls.push(`${request.method()} ${path}`);
+    const url = new URL(request.url());
+    const path = url.pathname;
+    calls.push(`${request.method()} ${path}${url.search}`);
     if (request.method() === "OPTIONS") {
       await route.fulfill({
         status: 204,
@@ -103,12 +87,12 @@ async function installMarketMocks(page: Page, role: "OWNER" | "ANALYST") {
       });
     }
     if (path === "/restaurants/1/competitors/candidates") {
-      return reply(basePlaces.filter((place) => !["PINNED", "MANUAL"].includes(selections.get(place.restaurant_id) ?? ""))
-        .map((place) => ({ ...place, address: null })));
+      return reply(basePlaces.filter((place) => !selections.has(place.restaurant_id)));
     }
     const selectionMatch = path.match(/^\/restaurants\/1\/competitors\/(\d+)$/);
     if (selectionMatch && request.method() === "PUT") {
-      selections.set(Number(selectionMatch[1]), request.postDataJSON().status);
+      mutationBodies.push(request.postData());
+      selections.add(Number(selectionMatch[1]));
       return reply(competitiveSet());
     }
     if (selectionMatch && request.method() === "DELETE") {
@@ -117,7 +101,7 @@ async function installMarketMocks(page: Page, role: "OWNER" | "ANALYST") {
     }
     return reply({ detail: `Unmocked endpoint: ${request.method()} ${path}` }, 404);
   });
-  return calls;
+  return { calls, mutationBodies };
 }
 
 async function openMarketComparison(page: Page) {
@@ -127,46 +111,38 @@ async function openMarketComparison(page: Page) {
   await expect(page.getByRole("heading", { name: "Competitive set" })).toBeVisible();
 }
 
-test("owners see suggested competitors with reasons and a low-match notice", async ({ page }) => {
+test("owners manually add and remove competitors by name", async ({ page }) => {
   await installApiMocks(page, { role: "OWNER" });
-  await installMarketMocks(page, "OWNER");
-  await openMarketComparison(page);
-
-  const rows = page.getByTestId("competitor-row");
-  await expect(rows).toHaveCount(3);
-  await expect(rows.first()).toContainText("Lotus Garden");
-  await expect(rows.first()).toContainText("91% review match");
-  await expect(rows.first()).toContainText("6 collected reviews, compared on the same criteria");
-  await expect(rows.first()).toContainText("Not available");
-  await expect(page.getByRole("status").filter({ hasText: "Only 3 matching places" })).toContainText("expanding the radius");
-});
-
-test("owners can pin, dismiss, restore and manually add competitors", async ({ page }) => {
-  await installApiMocks(page, { role: "OWNER" });
-  await installMarketMocks(page, "OWNER");
+  const { calls, mutationBodies } = await installMarketMocks(page, "OWNER");
   await openMarketComparison(page);
   const rows = page.getByTestId("competitor-row");
 
-  await page.getByRole("button", { name: "Pin Ember Grill" }).click();
-  await expect(rows.first()).toContainText("Ember Grill");
-  await expect(rows.first()).toContainText("Pinned");
-  await expect(page.getByRole("button", { name: "Unpin Ember Grill" })).toBeVisible();
-
-  await page.getByRole("button", { name: "Dismiss Lotus Garden" }).click();
-  await expect(rows).toHaveCount(2);
-  await expect(page.getByText("Dismissed (1):")).toBeVisible();
+  await expect(rows).toHaveCount(0);
+  await expect(page.getByText("No competitors selected yet")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Refresh comparison" })).toBeVisible();
 
   await page.getByRole("button", { name: "Add competitor" }).click();
   const dialog = page.getByRole("dialog", { name: "Add a competitor" });
-  await dialog.getByRole("listitem").filter({ hasText: "Lotus Garden" }).getByRole("button", { name: "Add" }).click();
+  await expect(dialog.getByText("Competitors are added manually by the owner. No competitors are selected automatically.")).toBeVisible();
+  const search = dialog.getByRole("textbox", { name: "Search workspace restaurants" });
+  await search.fill("Unknown Restaurant");
+  await expect(dialog.getByText('No workspace restaurants match "Unknown Restaurant".')).toBeVisible();
+  await search.fill("Lotus Garden");
+  await dialog.getByRole("listitem").filter({ hasText: "Lotus Garden" }).getByRole("button", { name: "Add to comparison" }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(rows).toHaveCount(3);
-  await expect(rows.filter({ hasText: "Lotus Garden" })).toContainText("Added manually");
-  await expect(page.getByText("Dismissed (1):")).toHaveCount(0);
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("Lotus Garden");
+  await expect(rows.first()).toContainText("12 Lotus Street");
+  await expect(rows.first()).toContainText("74 Google · 6 collected");
+  expect(calls).toContain("GET /restaurants/1/competitors/candidates?limit=100");
+  expect(calls.some((call) => call.includes("/competitors/candidates?") && call.includes("q="))).toBe(false);
+  expect(calls).toContain("PUT /restaurants/1/competitors/2");
+  expect(mutationBodies).toEqual([null]);
 
-  await page.getByRole("button", { name: "Dismiss Quiet Corner Cafe" }).click();
-  await page.getByRole("button", { name: "Restore Quiet Corner Cafe" }).click();
-  await expect(rows).toHaveCount(3);
+  await page.getByRole("button", { name: "Remove Lotus Garden" }).click();
+  await expect(rows).toHaveCount(0);
+  await expect(page.getByText("No competitors selected yet")).toBeVisible();
+  expect(calls).toContain("DELETE /restaurants/1/competitors/2");
 });
 
 test("the gap table labels criteria, sorts by gap and explains with review quotes", async ({ page }) => {
@@ -200,16 +176,15 @@ test("the gap table labels criteria, sorts by gap and explains with review quote
 
 test("analysts can view the market comparison but cannot change the competitive set", async ({ page }) => {
   await installApiMocks(page, { role: "ANALYST" });
-  await installMarketMocks(page, "ANALYST");
+  await installMarketMocks(page, "ANALYST", [2]);
   await page.goto("/");
   await authenticateTestUser(page);
   await page.getByRole("button", { name: "Market comparison" }).click();
   await page.getByLabel("Restaurant to compare").selectOption("1");
 
-  await expect(page.getByText(/View only/)).toBeVisible();
-  await expect(page.getByTestId("competitor-row")).toHaveCount(3);
-  await expect(page.getByRole("button", { name: /^Pin / })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /^Dismiss / })).toHaveCount(0);
+  await expect(page.getByText(/Selected by owner/)).toBeVisible();
+  await expect(page.getByTestId("competitor-row")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: /^Remove / })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Add competitor" })).toHaveCount(0);
 });
 

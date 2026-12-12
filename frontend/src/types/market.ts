@@ -1,5 +1,3 @@
-export type CompetitorSource = "SUGGESTED" | "PINNED" | "MANUAL";
-export type CompetitorSelectionStatus = "PINNED" | "DISMISSED" | "MANUAL";
 export type GapStatus = "LEARN" | "KEEP" | "ATTACK" | "INSUFFICIENT_DATA";
 
 export type Competitor = {
@@ -12,23 +10,16 @@ export type Competitor = {
   distance_m: number | null;
   cuisine: string | null;
   price_level: number | null;
-  source: CompetitorSource;
   scorable: boolean;
-  reasons: string[];
 };
 
 export type CompetitiveSet = {
   restaurant_id: number;
   generated_at: string;
   competitors: Competitor[];
-  dismissed: { restaurant_id: number; name: string }[];
-  matching_count: number;
   scored_competitor_count: number;
-  min_suggestions: number;
-  max_suggestions: number;
   can_edit: boolean;
   notice: string | null;
-  data_limitations: string[];
 };
 
 export type CompetitorCandidate = {

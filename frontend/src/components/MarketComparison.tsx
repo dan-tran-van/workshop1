@@ -4,21 +4,16 @@ import {
   Info,
   LoaderCircle,
   MapPin,
-  Pin,
-  PinOff,
   Plus,
   RefreshCw,
-  RotateCcw,
   Search,
   Sparkles,
   Star,
-  X,
 } from "lucide-react";
 import { GapToWinPlaybook } from "./GapToWinPlaybook";
 import type {
   CompetitiveSet,
   CompetitorCandidate,
-  CompetitorSelectionStatus,
   GapExplanation,
   GapRow,
   GapStatus,
@@ -128,20 +123,20 @@ export function MarketComparisonPage({
     if (restaurantId !== null) void load(restaurantId);
   }, [load, restaurantId]);
 
-  async function changeSelection(competitorId: number, status: CompetitorSelectionStatus | null) {
-    if (restaurantId === null) return;
+  async function changeSelection(competitorId: number, action: "add" | "remove"): Promise<boolean> {
+    if (restaurantId === null) return false;
     setBusyCompetitorId(competitorId);
     setError("");
     try {
       const path = `/restaurants/${restaurantId}/competitors/${competitorId}`;
-      const updated = status === null
-        ? await request<CompetitiveSet>(path, { method: "DELETE" })
-        : await request<CompetitiveSet>(path, { method: "PUT", body: JSON.stringify({ status }) });
+      const updated = await request<CompetitiveSet>(path, { method: action === "add" ? "PUT" : "DELETE" });
       setCompetitiveSet(updated);
       resetExplanations();
       await loadGap(restaurantId);
+      return true;
     } catch (updateError) {
       setError(updateError instanceof Error ? updateError.message : "Unable to update the competitive set.");
+      return false;
     } finally {
       setBusyCompetitorId(null);
     }
@@ -194,7 +189,7 @@ export function MarketComparisonPage({
     <div className="market-layout" data-testid="market-comparison">
       <section className="panel market-panel">
         <div className="panel-heading">
-          <div><h2>Compare with the market</h2><p>Benchmark a restaurant against a suggested competitive set.</p></div>
+          <div><h2>Compare with the market</h2><p>Build a comparison with competitors selected by the owner.</p></div>
           <div className="market-controls">
             <label className="comparison-picker">
               <span className="comparison-picker-label"><MapPin size={13} />Restaurant</span>
@@ -203,15 +198,10 @@ export function MarketComparisonPage({
               </select>
             </label>
             <button type="button" className="button button-secondary" onClick={() => restaurantId !== null && void load(restaurantId)} disabled={loading}>
-              {loading ? <LoaderCircle size={15} className="spin" /> : <RefreshCw size={15} />} Refresh suggestions
+              {loading ? <LoaderCircle size={15} className="spin" /> : <RefreshCw size={15} />} Refresh comparison
             </button>
           </div>
         </div>
-        {competitiveSet && (
-          <ul className="market-limitations" aria-label="Data limitations">
-            {competitiveSet.data_limitations.map((item) => <li key={item}><Info size={12} />{item}</li>)}
-          </ul>
-        )}
       </section>
 
       {error && <div className="error-banner market-banner"><CircleHelp size={16} /><span>{error}</span></div>}
@@ -222,7 +212,7 @@ export function MarketComparisonPage({
           <div className="panel-heading">
             <div>
               <h2 id="competitive-set-title">Competitive set</h2>
-              <p>{competitiveSet.competitors.length} competitors · {competitiveSet.scored_competitor_count} with collected reviews{canEdit ? " · Pin to keep, dismiss to stop suggesting" : " · View only"}</p>
+              <p>{competitiveSet.competitors.length} selected · {competitiveSet.scored_competitor_count} with collected reviews{canEdit ? " · Only competitors you add are included" : " · Selected by owner"}</p>
             </div>
             {canEdit && <button type="button" className="button button-secondary" onClick={() => setAddOpen(true)}><Plus size={14} /> Add competitor</button>}
           </div>
@@ -230,62 +220,36 @@ export function MarketComparisonPage({
           {competitiveSet.competitors.length ? (
             <div className="table-wrap">
               <table className="market-table">
-                <thead><tr><th>Competitor</th><th>Distance</th><th>Rating</th><th>Reviews</th><th>Cuisine</th><th>Why suggested</th>{canEdit && <th><span className="sr-only">Actions</span></th>}</tr></thead>
+                <thead><tr><th>Competitor</th><th>Address</th><th>Google rating</th><th>Reviews</th>{canEdit && <th><span className="sr-only">Actions</span></th>}</tr></thead>
                 <tbody>
-                  {competitiveSet.competitors.map((competitor) => {
-                    const kept = competitor.source !== "SUGGESTED";
-                    const busy = busyCompetitorId === competitor.restaurant_id;
-                    const similarityReason = competitor.reasons.find((r) => r.includes("similar guest review profile"));
-                    const otherReasons = competitor.reasons.filter((r) => r !== similarityReason);
-                    const similarityMatch = similarityReason?.match(/^(\d+%)/);
-                    return (
-                      <tr key={competitor.restaurant_id} data-testid="competitor-row">
+                  {competitiveSet.competitors.map((competitor) => (
+                    <tr key={competitor.restaurant_id} data-testid="competitor-row">
+                      <td><strong className="market-name">{competitor.name}</strong></td>
+                      <td className="muted">{competitor.address ?? "Not available"}</td>
+                      <td>{competitor.google_rating === null ? "—" : <span className="market-rating"><Star size={12} />{competitor.google_rating.toFixed(1)}</span>}</td>
+                      <td>{(competitor.user_rating_count ?? 0).toLocaleString()} <span className="muted">Google · {competitor.collected_review_count.toLocaleString()} collected</span></td>
+                      {canEdit && (
                         <td>
-                          <strong className="market-name">{competitor.name}</strong>
-                          <div className="market-badges">
-                            {kept && <span className="market-source">{competitor.source === "PINNED" ? "Pinned" : "Added manually"}</span>}
-                            {similarityMatch && (
-                              <span className="market-similarity-badge" title={similarityReason}>
-                                <Sparkles size={11} /> {similarityMatch[1]} review match
-                              </span>
-                            )}
-                          </div>
+                          <button
+                            type="button"
+                            className="text-button market-remove"
+                            disabled={busyCompetitorId === competitor.restaurant_id}
+                            onClick={() => void changeSelection(competitor.restaurant_id, "remove")}
+                            aria-label={`Remove ${competitor.name}`}
+                          >
+                            Remove
+                          </button>
                         </td>
-                        <td className="muted">{competitor.distance_m === null ? "Not available" : `${Math.round(competitor.distance_m)} m`}</td>
-                        <td>{competitor.google_rating === null ? "—" : <span className="market-rating"><Star size={12} />{competitor.google_rating.toFixed(1)}</span>}</td>
-                        <td>{(competitor.user_rating_count ?? 0).toLocaleString()} <span className="muted">Google · {competitor.collected_review_count.toLocaleString()} collected</span></td>
-                        <td className="muted">{competitor.cuisine ?? "Not available"}</td>
-                        <td><ul className="market-reasons">{otherReasons.map((reason) => <li key={reason}>{reason}</li>)}</ul></td>
-                        {canEdit && (
-                          <td>
-                            <div className="table-row-actions">
-                              {kept ? (
-                                <button type="button" className="text-button" disabled={busy} onClick={() => void changeSelection(competitor.restaurant_id, null)} aria-label={`Unpin ${competitor.name}`}><PinOff size={13} /> Unpin</button>
-                              ) : (
-                                <button type="button" className="text-button" disabled={busy} onClick={() => void changeSelection(competitor.restaurant_id, "PINNED")} aria-label={`Pin ${competitor.name}`}><Pin size={13} /> Pin</button>
-                              )}
-                              <button type="button" className="text-button market-dismiss" disabled={busy} onClick={() => void changeSelection(competitor.restaurant_id, "DISMISSED")} aria-label={`Dismiss ${competitor.name}`}><X size={13} /> Dismiss</button>
-                            </div>
-                          </td>
-                        )}
-                      </tr>
-                    );
-                  })}
+                      )}
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
           ) : (
-            <div className="empty-state"><strong>No competitors found</strong><p>There are no other restaurants to compare with yet.</p></div>
-          )}
-          {competitiveSet.dismissed.length > 0 && (
-            <div className="market-dismissed">
-              <span>Dismissed ({competitiveSet.dismissed.length}):</span>
-              {competitiveSet.dismissed.map((item) => (
-                <span key={item.restaurant_id} className="comparison-chip">
-                  {item.name}
-                  {canEdit && <button type="button" className="text-button" disabled={busyCompetitorId === item.restaurant_id} onClick={() => void changeSelection(item.restaurant_id, null)} aria-label={`Restore ${item.name}`}><RotateCcw size={12} /> Restore</button>}
-                </span>
-              ))}
+            <div className="empty-state">
+              <strong>No competitors selected yet</strong>
+              <p>{canEdit ? "Add competitors manually to build a comparison for this restaurant." : "The owner has not added any competitors to this comparison."}</p>
             </div>
           )}
         </section>
@@ -373,8 +337,9 @@ export function MarketComparisonPage({
           request={request}
           onClose={() => setAddOpen(false)}
           onAdd={async (competitorId) => {
-            await changeSelection(competitorId, "MANUAL");
-            setAddOpen(false);
+            const added = await changeSelection(competitorId, "add");
+            if (added) setAddOpen(false);
+            return added;
           }}
         />
       )}
@@ -386,50 +351,74 @@ function AddCompetitorDialog({ restaurantId, request, onClose, onAdd }: {
   restaurantId: number;
   request: RequestFn;
   onClose: () => void;
-  onAdd: (competitorId: number) => Promise<void>;
+  onAdd: (competitorId: number) => Promise<boolean>;
 }) {
   const [query, setQuery] = useState("");
   const [candidates, setCandidates] = useState<CompetitorCandidate[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [adding, setAdding] = useState<number | null>(null);
   const [error, setError] = useState("");
+  const filteredCandidates = useMemo(() => {
+    const search = query.trim().toLowerCase();
+    if (!search) return candidates;
+    return candidates.filter((candidate) => (
+      candidate.name.toLowerCase().includes(search)
+      || (candidate.address ?? "").toLowerCase().includes(search)
+    ));
+  }, [candidates, query]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setLoading(true);
-      setError("");
-      request<CompetitorCandidate[]>(`/restaurants/${restaurantId}/competitors/candidates?limit=20${query.trim() ? `&q=${encodeURIComponent(query.trim())}` : ""}`)
-        .then(setCandidates)
-        .catch((loadError: unknown) => setError(loadError instanceof Error ? loadError.message : "Unable to load restaurants."))
-        .finally(() => setLoading(false));
-    }, query ? 250 : 0);
-    return () => window.clearTimeout(timer);
-  }, [query, request, restaurantId]);
+    let active = true;
+    setLoading(true);
+    setError("");
+    setCandidates([]);
+    request<CompetitorCandidate[]>(`/restaurants/${restaurantId}/competitors/candidates?limit=100`)
+      .then((results) => {
+        if (active) setCandidates(results);
+      })
+      .catch((loadError: unknown) => {
+        if (active) setError(loadError instanceof Error ? loadError.message : "Unable to load restaurants.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [request, restaurantId]);
 
   return (
     <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <section className="add-dialog" role="dialog" aria-modal="true" aria-labelledby="add-competitor-title">
         <div className="dialog-heading">
-          <div><span className="section-kicker">COMPETITIVE SET</span><h2 id="add-competitor-title">Add a competitor</h2><p>Search workspace restaurants by name, address, or guest review topic (semantic search).</p></div>
+          <div><span className="section-kicker">COMPETITIVE SET</span><h2 id="add-competitor-title">Add a competitor</h2><p>Search restaurants by name or address, then choose which ones to compare.</p></div>
           <button type="button" className="quiet-icon-button" aria-label="Close dialog" onClick={onClose}>×</button>
         </div>
-        <label className="search-field market-search"><Search size={14} /><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder='Search by name, address, or review topic (e.g. "truffle pasta")' aria-label="Search restaurants" /></label>
+        <label className="search-field market-search"><Search size={14} /><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search restaurants by name or address" aria-label="Search workspace restaurants" /></label>
+        <p className="market-search-hint">Competitors are added manually by the owner. No competitors are selected automatically.</p>
         {error && <div className="error-banner"><CircleHelp size={16} /><span>{error}</span></div>}
         {loading ? (
           <div className="loading-state"><LoaderCircle size={16} className="spin" /><span>Loading restaurants...</span></div>
-        ) : candidates.length ? (
+        ) : filteredCandidates.length ? (
           <ul className="market-candidates">
-            {candidates.map((candidate) => (
+            {filteredCandidates.map((candidate) => (
               <li key={candidate.restaurant_id}>
                 <div><strong>{candidate.name}</strong><span className="muted">{candidate.address ?? "No address"} · {candidate.collected_review_count} collected reviews</span></div>
-                <button type="button" className="button button-secondary" disabled={adding !== null} onClick={async () => { setAdding(candidate.restaurant_id); await onAdd(candidate.restaurant_id); setAdding(null); }}>
-                  {adding === candidate.restaurant_id ? <LoaderCircle size={14} className="spin" /> : <Plus size={14} />} Add
+                <button type="button" className="button button-secondary" disabled={adding !== null} onClick={async () => {
+                  setAdding(candidate.restaurant_id);
+                  try {
+                    await onAdd(candidate.restaurant_id);
+                  } finally {
+                    setAdding(null);
+                  }
+                }}>
+                  {adding === candidate.restaurant_id ? <LoaderCircle size={14} className="spin" /> : <Plus size={14} />} Add to comparison
                 </button>
               </li>
             ))}
           </ul>
         ) : (
-          <p className="empty-inline">No matching restaurants that are not already in your competitive set.</p>
+          <p className="empty-inline">{query.trim() ? `No workspace restaurants match "${query.trim()}".` : "There are no restaurants available to add."}</p>
         )}
       </section>
     </div>
