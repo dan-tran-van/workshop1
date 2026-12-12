@@ -1055,12 +1055,17 @@ tbody tr:last-child td { border-bottom: 0; }
 
 /* Plan & usage (demo accounts) */
 .plan-usage-page { display: grid; gap: 18px; }
-.plan-summary-panel { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+.plan-usage-page > .panel { padding: clamp(16px, 2.4vw, 24px); }
+.plan-usage-page .panel-heading { margin-bottom: 16px; padding: 0; }
+.plan-usage-page .panel-heading h2 { font-size: 15px; }
+.plan-usage-page .panel-heading p { color: #66716a; font-size: 11px; line-height: 1.5; }
+.plan-summary-panel { display: flex; align-items: center; justify-content: space-between; gap: 16px 24px; }
 .plan-summary-panel h2 { margin: 6px 0 4px; font: 700 22px "Manrope", sans-serif; }
-.plan-summary-panel p { margin: 0; color: #818b84; font-size: 11px; }
+.plan-summary-panel p { margin: 0; color: #5f6a63; font-size: 12px; line-height: 1.55; }
+.plan-summary-panel > .button { flex: 0 0 auto; white-space: nowrap; }
 .usage-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
-.usage-meter { display: grid; gap: 8px; padding: 16px; background: #fbfcfb; border: 1px solid #edf0ec; border-radius: 10px; }
-.usage-meter-head { display: flex; justify-content: space-between; gap: 10px; color: #566159; font-size: 11px; }
+.usage-meter { display: grid; align-content: start; gap: 8px; padding: 16px; background: #fbfcfb; border: 1px solid #edf0ec; border-radius: 10px; }
+.usage-meter-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 10px; color: #566159; font-size: 11px; }
 .usage-meter-head strong { color: var(--ink); }
 .usage-track { height: 8px; background: #edf1ed; border-radius: 999px; overflow: hidden; }
 .usage-track i { display: block; height: 100%; background: var(--green); border-radius: inherit; transition: width .3s; }
@@ -1072,6 +1077,13 @@ tbody tr:last-child td { border-bottom: 0; }
 .plan-feature-list svg { color: var(--green); }
 .plan-feature-list li.locked { color: #a0a7a3; }
 .plan-feature-list li.locked svg { color: #b6bdb8; }
+.plan-usage-page .plan-feature-list { gap: 0; font-size: 13px; line-height: 1.5; }
+.plan-usage-page .plan-feature-list li { align-items: flex-start; gap: 10px; padding: 10px 0; }
+.plan-usage-page .plan-feature-list li + li { border-top: 1px solid var(--line); }
+.plan-usage-page .plan-feature-list li:first-child { padding-top: 0; }
+.plan-usage-page .plan-feature-list li:last-child { padding-bottom: 0; }
+.plan-usage-page .plan-feature-list svg { flex: 0 0 auto; margin-top: 2px; }
+.plan-usage-page .plan-feature-list .locked, .plan-usage-page .plan-feature-list .locked svg { color: #66716a; }
 .upgrade-dialog { display: grid; gap: 14px; }
 .upgrade-detail { margin: 0; color: #6b766f; font-size: 11px; line-height: 1.55; }
 .locked-feature { display: grid; justify-items: center; gap: 10px; padding: 48px 24px; text-align: center; }
@@ -1079,3 +1091,4 @@ tbody tr:last-child td { border-bottom: 0; }
 .locked-feature p { max-width: 420px; margin: 0; color: #818b84; font-size: 12px; line-height: 1.6; }
 .locked-icon { display: grid; width: 46px; height: 46px; place-items: center; color: var(--green); background: #e6efe8; border-radius: 12px; }
 @media (max-width: 768px) { .usage-grid { grid-template-columns: 1fr; } .plan-summary-panel { flex-direction: column; align-items: flex-start; } }
+@media (max-width: 480px) { .plan-summary-panel > .button { align-self: stretch; } }

@@ -62,6 +62,36 @@ test("free tier: subscribe, register, log in and hit every quota", async ({ page
   await expect(page.getByTestId("usage-locations")).toContainText("1 / 1");
   await expect(page.getByTestId("usage-reviews")).toContainText("0 / 100");
 
+  const originalViewport = page.viewportSize()!;
+  for (const width of [903, 390]) {
+    await page.setViewportSize({ width, height: 901 });
+    const layout = await page.locator(".plan-usage-page").evaluate((container) => {
+      const summary = container.querySelector(".plan-summary-panel")!.getBoundingClientRect();
+      const copy = container.querySelector(".plan-summary-panel > div")!.getBoundingClientRect();
+      const upgrade = container.querySelector(".plan-summary-panel > button")!.getBoundingClientRect();
+      const list = container.querySelector(".plan-feature-list")!;
+      const featuresPanel = list.closest("section")!;
+      const features = featuresPanel.getBoundingClientRect();
+      const heading = featuresPanel.querySelector("h2")!.getBoundingClientRect();
+      const featureList = list.getBoundingClientRect();
+      return {
+        summaryInset: copy.left - summary.left,
+        upgradeInset: summary.right - upgrade.right,
+        upgradeBelowCopy: upgrade.top >= copy.bottom,
+        featureInset: featureList.left - features.left,
+        featureBottomInset: features.bottom - featureList.bottom,
+        headingOffset: featureList.left - heading.left,
+      };
+    });
+    expect(layout.summaryInset).toBeGreaterThanOrEqual(16);
+    expect(layout.upgradeInset).toBeGreaterThanOrEqual(16);
+    expect(layout.featureInset).toBeGreaterThanOrEqual(16);
+    expect(layout.featureBottomInset).toBeGreaterThanOrEqual(16);
+    expect(Math.abs(layout.headingOffset)).toBeLessThanOrEqual(1);
+    expect(layout.upgradeBelowCopy).toBe(width === 390);
+  }
+  await page.setViewportSize(originalViewport);
+
   // Two analyses of 40 reviews fit in the 100-review monthly quota; the third does not.
   await page.getByRole("button", { name: "Overview" }).click();
   await analyze(page);
