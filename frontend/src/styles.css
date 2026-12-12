@@ -814,3 +814,14 @@ tbody tr:last-child td { border-bottom: 0; }
   .chat-dialog { height: min(88vh, 660px); }
   .chat-message { max-width: 96%; }
 }
+
+/* Gap-to-Win Playbook */
+.playbook-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; padding: 0 16px 12px; }
+.playbook-prompt { flex: 1 1 220px; }
+.playbook-prompt input { width: 100%; }
+.playbook-body { display: grid; gap: 8px; padding: 0 16px 16px; }
+.playbook-heading { display: flex; align-items: center; gap: 6px; margin: 10px 0 0; font-size: 12px; }
+.playbook-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.playbook-card { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid #e9ede7; border-radius: 8px; background: #fbfcfb; }
+.playbook-card p { margin: 0; }
+.playbook-image { max-width: 100%; max-height: 360px; border-radius: 8px; border: 1px solid #e9ede7; justify-self: start; }

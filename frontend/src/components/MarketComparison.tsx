@@ -10,6 +10,7 @@ import {
   Sparkles,
   Star,
 } from "lucide-react";
+import { GapToWinPlaybook } from "./GapToWinPlaybook";
 import type {
   CompetitiveSet,
   CompetitorCandidate,
@@ -62,10 +63,12 @@ export function MarketComparisonPage({
   restaurants,
   initialRestaurantId,
   request,
+  requestBlob,
 }: {
   restaurants: { id: number; name: string }[];
   initialRestaurantId: number | null;
   request: RequestFn;
+  requestBlob: (path: string, init?: RequestInit) => Promise<Blob>;
 }) {
   const [restaurantId, setRestaurantId] = useState<number | null>(initialRestaurantId ?? restaurants[0]?.id ?? null);
   const [competitiveSet, setCompetitiveSet] = useState<CompetitiveSet | null>(null);
@@ -322,6 +325,10 @@ export function MarketComparisonPage({
             </table>
           </div>
         </section>
+      )}
+
+      {restaurantId !== null && (
+        <GapToWinPlaybook restaurantId={restaurantId} request={request} requestBlob={requestBlob} />
       )}
 
       {addOpen && restaurantId !== null && (
