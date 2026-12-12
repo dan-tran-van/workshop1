@@ -122,6 +122,15 @@ export const restaurants: Restaurant[] = [
 
 export const reviews: Review[] = [
   {
+    id: 13,
+    restaurant_id: 1,
+    author_name: "Alex Parker",
+    author_uri: null,
+    rating: 1.5,
+    text: "Long wait and the food arrived cold.",
+    published_at: "2026-12-10T09:00:00Z",
+  },
+  {
     id: 11,
     restaurant_id: 1,
     author_name: "Jamie Rivera",
@@ -147,6 +156,34 @@ export const reviews: Review[] = [
     rating: 5,
     text: "Fresh food and a welcoming atmosphere.",
     published_at: "2020-11-11T10:00:00Z",
+  },
+];
+
+type BadReviewNotification = {
+  id: number;
+  restaurant_id: number;
+  review_id: number;
+  sync_run_id: number | null;
+  channel: string;
+  status: string;
+  error_message: string | null;
+  created_at: string;
+  sent_at: string | null;
+  review: Review;
+};
+
+export const badReviewNotifications: BadReviewNotification[] = [
+  {
+    id: 501,
+    restaurant_id: 1,
+    review_id: 13,
+    sync_run_id: 42,
+    channel: "in_app",
+    status: "SENT",
+    error_message: null,
+    created_at: "2026-12-10T10:05:00Z",
+    sent_at: "2026-12-10T10:05:00Z",
+    review: reviews[0],
   },
 ];
 
@@ -375,6 +412,22 @@ export async function installApiMocks(page: Page, options: MockOptions = {}) {
 
     if (path.startsWith("/admin/users/") && request.method() === "PATCH") {
       await json(route, { id: 2, ...request.postDataJSON() });
+      return;
+    }
+
+    if (path === "/notifications" && request.method() === "GET") {
+      let rows = badReviewNotifications;
+      if (role === "OWNER") {
+        rows = rows.filter((row) => row.restaurant_id === 1);
+      }
+      const restaurantId = url.searchParams.get("restaurant_id");
+      if (restaurantId) {
+        const id = Number(restaurantId);
+        rows = rows.filter((row) => row.restaurant_id === id);
+      }
+      const skip = Number(url.searchParams.get("skip") ?? 0);
+      const limit = Number(url.searchParams.get("limit") ?? 20);
+      await json(route, rows.slice(skip, skip + limit));
       return;
     }
 

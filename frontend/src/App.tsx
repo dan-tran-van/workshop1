@@ -58,7 +58,9 @@ import { MarketComparisonPage } from "./components/MarketComparison";
 import { ManagerChatbot } from "./components/ManagerChatbot";
 import { ReviewSearchPage } from "./components/ReviewSearch";
 import { ReadAloudButton } from "./components/ReadAloudButton";
+import { BadReviewAlertsDetail, BadReviewAlertsOverview } from "./components/BadReviewAlerts";
 import type { ChatResponse, ChatTurn } from "./types/chat";
+import type { BadReviewNotification } from "./types/notifications";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000").replace(/\/$/, "");
 
@@ -285,6 +287,23 @@ function Dashboard({ currentUser, onSignOut }: { currentUser: AuthUser; onSignOu
   const [analysisHistoryError, setAnalysisHistoryError] = useState("");
   const [selectedBaselineByRestaurant, setSelectedBaselineByRestaurant] = useState<Record<number, number | "none">>({});
   const [comparisonViewMode, setComparisonViewMode] = useState<ComparisonViewMode>("cards");
+  const [notifications, setNotifications] = useState<BadReviewNotification[]>([]);
+  const [notificationsLoading, setNotificationsLoading] = useState(false);
+  const [notificationsError, setNotificationsError] = useState("");
+
+  const loadNotifications = useCallback(async (signal?: AbortSignal) => {
+    setNotificationsLoading(true);
+    setNotificationsError("");
+    try {
+      const rows = await request<BadReviewNotification[]>("/notifications?limit=50", { signal });
+      setNotifications(rows);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      setNotificationsError(error instanceof Error ? error.message : "Unable to load review alerts.");
+    } finally {
+      if (!signal?.aborted) setNotificationsLoading(false);
+    }
+  }, []);
 
   const loadRestaurants = useCallback(async (query: string, signal?: AbortSignal) => {
     setLoadingRestaurants(true);
@@ -322,6 +341,12 @@ function Dashboard({ currentUser, onSignOut }: { currentUser: AuthUser; onSignOu
   useEffect(() => {
     void checkApiConnection();
   }, [checkApiConnection]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadNotifications(controller.signal);
+    return () => controller.abort();
+  }, [loadNotifications]);
 
   useEffect(() => {
     if (selectedId === null) {
@@ -512,7 +537,7 @@ function Dashboard({ currentUser, onSignOut }: { currentUser: AuthUser; onSignOu
       setSyncNotice(run.status === "FAILED"
         ? run.error_message || "The sync job failed."
         : `Sync ${run.status.toLowerCase()}: ${run.restaurants_upserted} restaurants and ${run.reviews_upserted} reviews updated.`);
-      await Promise.all([loadSyncData(), loadRestaurants(search.trim())]);
+      await Promise.all([loadSyncData(), loadRestaurants(search.trim()), loadNotifications()]);
     } catch (error) {
       setSyncError(error instanceof Error ? error.message : "Unable to start sync.");
     } finally {
@@ -679,7 +704,12 @@ function Dashboard({ currentUser, onSignOut }: { currentUser: AuthUser; onSignOu
               <p>{pageTitles[page].subtitle}</p>
             </div>
             <div className="heading-actions">
-              <button type="button" className="button button-secondary" onClick={() => { void checkApiConnection(); page === "sync" ? void loadSyncData() : void loadRestaurants(search.trim()); }}>
+              <button type="button" className="button button-secondary" onClick={() => {
+                void checkApiConnection();
+                void loadNotifications();
+                if (page === "sync") void loadSyncData();
+                else void loadRestaurants(search.trim());
+              }}>
                 <RefreshCw size={15} /> Refresh
               </button>
               {(currentUser.role === "ADMIN" || currentUser.role === "OWNER") && <button type="button" className="button button-primary" onClick={() => { setAddRestaurantError(""); setAddRestaurantOpen(true); }}><Plus size={16} /> Add restaurant</button>}
@@ -718,6 +748,9 @@ function Dashboard({ currentUser, onSignOut }: { currentUser: AuthUser; onSignOu
               onSelectBaseline={handleSelectBaseline}
               onChangeComparisonViewMode={setComparisonViewMode}
               onGoToRestaurants={() => setPage("restaurants")}
+              notifications={notifications}
+              notificationsLoading={notificationsLoading}
+              notificationsError={notificationsError}
             />
           )}
 
@@ -956,6 +989,9 @@ function RestaurantWorkspace(props: {
   onSelectBaseline: (value: number | "none") => void;
   onChangeComparisonViewMode: (mode: ComparisonViewMode) => void;
   onGoToRestaurants: () => void;
+  notifications: BadReviewNotification[];
+  notificationsLoading: boolean;
+  notificationsError: string;
 }) {
   const isOverview = props.search === "" && props.restaurants.length > 0;
   return (
@@ -967,6 +1003,16 @@ function RestaurantWorkspace(props: {
           <StatCard label="Average rating" value={props.averageRating ? props.averageRating.toFixed(1) : "—"} icon={<Star size={18} fill="currentColor" />} tint="peach" change="Across all locations" />
           <StatCard label="Last data sync" value={timeAgo(props.lastSynced)} icon={<RefreshCw size={18} />} tint="blue" change="Across your locations" />
         </section>
+      )}
+      {isOverview && (
+        <BadReviewAlertsOverview
+          notifications={props.notifications}
+          loading={props.notificationsLoading}
+          error={props.notificationsError}
+          restaurants={props.restaurants}
+          formatRelativeTime={timeAgo}
+          onSelectRestaurant={props.onSelect}
+        />
       )}
       <section className={`content-grid${isOverview ? "" : " content-grid-tall"}`}>
         <div className="panel restaurants-panel">
@@ -1024,6 +1070,9 @@ function RestaurantWorkspace(props: {
                   onSendChatMessage={props.onSendChatMessage}
                   onSelectBaseline={props.onSelectBaseline}
                   onChangeComparisonViewMode={props.onChangeComparisonViewMode}
+                  notifications={props.notifications}
+                  notificationsLoading={props.notificationsLoading}
+                  notificationsError={props.notificationsError}
                 />
               ) :
                 <EmptyState title="Choose a restaurant" description="Select a location to see its reviews and insights." />}
@@ -1065,6 +1114,9 @@ function RestaurantDetails({
   onSendChatMessage,
   onSelectBaseline,
   onChangeComparisonViewMode,
+  notifications,
+  notificationsLoading,
+  notificationsError,
 }: {
   detail: RestaurantDetail;
   analysis: AnalysisResult | undefined;
@@ -1081,6 +1133,9 @@ function RestaurantDetails({
   onSendChatMessage: (restaurantId: number, message: string, history: ChatTurn[]) => Promise<ChatResponse>;
   onSelectBaseline: (value: number | "none") => void;
   onChangeComparisonViewMode: (mode: ComparisonViewMode) => void;
+  notifications: BadReviewNotification[];
+  notificationsLoading: boolean;
+  notificationsError: string;
 }) {
   const [chatOpen, setChatOpen] = useState(false);
 
@@ -1089,6 +1144,15 @@ function RestaurantDetails({
   }, [detail.id]);
 
   const reviews = detail.reviews ?? [];
+
+  function jumpToReview(reviewId: number) {
+    const target = document.getElementById(`review-${reviewId}`);
+    if (target) {
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+      target.classList.add("review-row-highlight");
+      window.setTimeout(() => target.classList.remove("review-row-highlight"), 1600);
+    }
+  }
   const comparisonByAspect = useMemo(() => {
     const map = new Map<string, AspectComparisonItem>();
     if (!comparisonSummary) return map;
@@ -1115,6 +1179,15 @@ function RestaurantDetails({
           {analyzing ? "Analyzing..." : detail.latest_analysis ? "Refresh analysis" : "Analyze reviews"}
         </button>
       </div>
+
+      <BadReviewAlertsDetail
+        notifications={notifications}
+        loading={notificationsLoading}
+        error={notificationsError}
+        restaurantId={detail.id}
+        formatRelativeTime={timeAgo}
+        onJumpToReview={jumpToReview}
+      />
 
       {analysis ? (
         <div className="analysis-section">
@@ -1203,7 +1276,7 @@ function RestaurantDetails({
       <div className="reviews-section">
         <div className="section-title-row reviews-heading"><div><h3>Recent reviews</h3><p>{detail.review_count ?? reviews.length} guest experiences</p></div><button type="button" className="view-reviews-button" onClick={() => document.getElementById("all-reviews")?.scrollIntoView({ behavior: "smooth" })}>View all <ArrowRight size={14} /></button></div>
         <div className="review-list" id="all-reviews">
-          {reviews.slice(0, 4).map((review) => <ReviewRow key={review.id} review={review} />)}
+          {reviews.slice(0, 4).map((review) => <ReviewRow key={review.id} review={review} highlightId={`review-${review.id}`} />)}
           {!reviews.length && <div className="empty-inline">No reviews have been collected for this location yet.</div>}
         </div>
       </div>
@@ -1258,9 +1331,9 @@ function ImprovementCard({ item }: { item: Improvement }) {
   );
 }
 
-function ReviewRow({ review }: { review: Review }) {
+function ReviewRow({ review, highlightId }: { review: Review; highlightId?: string }) {
   return (
-    <article className="review-row">
+    <article className="review-row" id={highlightId}>
       <span className="review-avatar">{review.author_name.trim().split(/\s+/).map((part) => part[0]).slice(0, 2).join("").toUpperCase()}</span>
       <div className="review-body"><div className="review-author-line"><strong>{review.author_name}</strong><span className="review-date">{timeAgo(review.published_at)}</span></div><div className="review-stars" aria-label={`${review.rating} out of 5 stars`}>{Array.from({ length: 5 }, (_, index) => <Star key={index} size={12} fill={index < Math.round(review.rating) ? "currentColor" : "none"} />)}</div><p>{review.text}</p></div>
     </article>
