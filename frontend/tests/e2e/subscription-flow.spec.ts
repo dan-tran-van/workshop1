@@ -68,7 +68,7 @@ test("free tier: subscribe, register, log in and hit every quota", async ({ page
     const layout = await page.locator(".plan-usage-page").evaluate((container) => {
       const summary = container.querySelector(".plan-summary-panel")!.getBoundingClientRect();
       const copy = container.querySelector(".plan-summary-panel > div")!.getBoundingClientRect();
-      const upgrade = container.querySelector(".plan-summary-panel > button")!.getBoundingClientRect();
+      const upgrade = container.querySelector(".plan-summary-actions")!.getBoundingClientRect();
       const list = container.querySelector(".plan-feature-list")!;
       const featuresPanel = list.closest("section")!;
       const features = featuresPanel.getBoundingClientRect();
@@ -91,6 +91,12 @@ test("free tier: subscribe, register, log in and hit every quota", async ({ page
     expect(layout.upgradeBelowCopy).toBe(width === 390);
   }
   await page.setViewportSize(originalViewport);
+  await expect(page.getByRole("button", { name: "Upgrade to Pro" })).toBeVisible();
+  await page.getByRole("button", { name: "Upgrade to Business" }).click();
+  const businessDialog = page.getByRole("dialog", { name: "Upgrade to Business" });
+  await expect(businessDialog).toContainText("Your Free plan resumes after the trial.");
+  await businessDialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByTestId("current-plan")).toHaveText("Free");
 
   // Two analyses of 40 reviews fit in the 100-review monthly quota; the third does not.
   await page.getByRole("button", { name: "Overview" }).click();
@@ -126,7 +132,9 @@ test("free tier: subscribe, register, log in and hit every quota", async ({ page
 test("pro tier: subscribe, register, log in and use Pro quota", async ({ page }) => {
   const email = "pro-owner@example.com";
 
+  await page.clock.install({ time: new Date("2026-05-12T12:00:00Z") });
   await page.goto("/#/pricing");
+  await page.getByRole("button", { name: /Annual/ }).click();
   await page.getByRole("link", { name: "Start 14-day Pro trial" }).click();
   await register(page, email);
   await page.getByRole("button", { name: "Continue to payment" }).click();
@@ -165,6 +173,20 @@ test("pro tier: subscribe, register, log in and use Pro quota", async ({ page })
   await page.getByRole("button", { name: "Market comparison" }).click();
   await expect(page.getByRole("heading", { name: "Market comparison is a Pro feature" })).toHaveCount(0);
   await expect(page.getByText("Saffron Table").first()).toBeVisible();
+
+  await openPlanUsage(page);
+  const readAccount = () => page.evaluate(() => JSON.parse(window.localStorage.getItem("gather-demo-accounts") ?? "[]")[0]);
+  const pro = await readAccount();
+  await expect(page.getByRole("button", { name: "Upgrade to Pro" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Upgrade to Business" }).click();
+  const businessDialog = page.getByRole("dialog", { name: "Upgrade to Business" });
+  await expect(businessDialog).toContainText("Your Pro plan resumes after the trial.");
+  await businessDialog.getByRole("button", { name: "Start 3-day trial" }).click();
+  await expect(page.getByTestId("current-plan")).toHaveText("Business trial");
+  await expect(page.getByRole("button", { name: "Upgrade to Business" })).toHaveCount(0);
+  await page.clock.fastForward(3 * 86_400_000);
+  await expect(page.getByTestId("current-plan")).toHaveText("Pro trial");
+  expect(await readAccount()).toMatchObject({ planId: "pro", billing: "annual", trialEndsAt: pro.trialEndsAt });
 });
 
 test("demo session survives a reload and signs out cleanly", async ({ page }) => {

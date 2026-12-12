@@ -1062,7 +1062,8 @@ tbody tr:last-child td { border-bottom: 0; }
 .plan-summary-panel { display: flex; align-items: center; justify-content: space-between; gap: 16px 24px; }
 .plan-summary-panel h2 { margin: 6px 0 4px; font: 700 22px "Manrope", sans-serif; }
 .plan-summary-panel p { margin: 0; color: #5f6a63; font-size: 12px; line-height: 1.55; }
-.plan-summary-panel > .button { flex: 0 0 auto; white-space: nowrap; }
+.plan-summary-actions { display: flex; flex: 0 0 auto; flex-wrap: wrap; gap: 8px; }
+.plan-summary-actions > .button { white-space: nowrap; }
 .usage-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
 .usage-meter { display: grid; align-content: start; gap: 8px; padding: 16px; background: #fbfcfb; border: 1px solid #edf0ec; border-radius: 10px; }
 .usage-meter-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 10px; color: #566159; font-size: 11px; }
@@ -1085,10 +1086,17 @@ tbody tr:last-child td { border-bottom: 0; }
 .plan-usage-page .plan-feature-list svg { flex: 0 0 auto; margin-top: 2px; }
 .plan-usage-page .plan-feature-list .locked, .plan-usage-page .plan-feature-list .locked svg { color: #66716a; }
 .upgrade-dialog { display: grid; gap: 14px; }
+.business-upgrade-dialog { width: min(calc(100% - 36px), 440px); color: var(--ink); }
+.business-upgrade-dialog:not([open]) { display: none; }
+.business-upgrade-dialog::backdrop { background: #18251fcc; backdrop-filter: blur(3px); }
+.business-upgrade-dialog .dialog-heading p { color: #5f6a63; font-size: 13px; line-height: 1.55; }
+.business-upgrade-dialog .button { font-size: 12px; }
 .upgrade-detail { margin: 0; color: #6b766f; font-size: 11px; line-height: 1.55; }
 .locked-feature { display: grid; justify-items: center; gap: 10px; padding: 48px 24px; text-align: center; }
 .locked-feature h2 { margin: 0; font: 700 20px "Manrope", sans-serif; }
 .locked-feature p { max-width: 420px; margin: 0; color: #818b84; font-size: 12px; line-height: 1.6; }
 .locked-icon { display: grid; width: 46px; height: 46px; place-items: center; color: var(--green); background: #e6efe8; border-radius: 12px; }
 @media (max-width: 768px) { .usage-grid { grid-template-columns: 1fr; } .plan-summary-panel { flex-direction: column; align-items: flex-start; } }
-@media (max-width: 480px) { .plan-summary-panel > .button { align-self: stretch; } }
+@media (max-width: 480px) {
+  .plan-summary-actions { align-self: stretch; flex-direction: column; }
+}

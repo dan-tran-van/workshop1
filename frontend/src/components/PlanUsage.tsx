@@ -1,5 +1,6 @@
 import { Check, Lock, Sparkles, X } from "lucide-react";
-import { getPlan, PLANS } from "../data/plans";
+import { useRef } from "react";
+import { BUSINESS_PLAN, getPlan, PLANS } from "../data/plans";
 import type { DemoAccount } from "../demo/accounts";
 import { getQuotaStatus, PLAN_LIMITS, type QuotaKind, type QuotaMeter } from "../demo/quota";
 
@@ -32,13 +33,16 @@ function UsageMeter({ label, meter, unit }: { label: string; meter: QuotaMeter; 
   );
 }
 
-export function PlanUsagePage({ account, locationCount, onUpgrade }: {
+export function PlanUsagePage({ account, locationCount, onUpgrade, onBusinessUpgrade }: {
   account: DemoAccount;
   locationCount: number;
   onUpgrade: () => void;
+  onBusinessUpgrade: () => void;
 }) {
+  const businessDialog = useRef<HTMLDialogElement>(null);
   const quota = getQuotaStatus(account, locationCount);
   const plan = getPlan(account.planId);
+  const returnPlan = getPlan(account.businessTrialReturnPlan?.planId ?? "free");
   const resetDate = new Date();
   resetDate.setMonth(resetDate.getMonth() + 1, 1);
 
@@ -52,10 +56,18 @@ export function PlanUsagePage({ account, locationCount, onUpgrade }: {
             {account.trialEndsAt
               ? `Trial ends ${formatDate(account.trialEndsAt)}. Demo mode: no payment is collected.`
               : "Free forever. Upgrade any time for more locations and unlimited analysis."}
+            {account.planId === "business" && ` Your ${returnPlan.name} plan resumes afterward.`}
           </p>
         </div>
-        {account.planId === "free" && (
-          <button type="button" className="button button-primary" onClick={onUpgrade}><Sparkles size={15} /> Upgrade to Pro</button>
+        {account.planId !== "business" && (
+          <div className="plan-summary-actions">
+            {account.planId === "free" && (
+              <button type="button" className="button button-primary" onClick={onUpgrade}><Sparkles size={15} /> Upgrade to Pro</button>
+            )}
+            <button type="button" className={`button ${account.planId === "free" ? "button-secondary" : "button-primary"}`} onClick={() => businessDialog.current?.showModal()}>
+              Upgrade to Business
+            </button>
+          </div>
         )}
       </section>
 
@@ -75,6 +87,22 @@ export function PlanUsagePage({ account, locationCount, onUpgrade }: {
           <li className={quota.limits.marketComparison ? undefined : "locked"}>{quota.limits.marketComparison ? <Check size={15} /> : <Lock size={14} />} Market comparison</li>
         </ul>
       </section>
+
+      <dialog ref={businessDialog} className="add-dialog upgrade-dialog business-upgrade-dialog" aria-labelledby="business-upgrade-title" aria-describedby="business-upgrade-terms">
+        <div className="dialog-heading">
+          <div>
+            <h2 id="business-upgrade-title">Upgrade to Business</h2>
+            <p id="business-upgrade-terms">Try Business for {BUSINESS_PLAN.trialDays} days. No payment is collected. Your {plan.name} plan resumes after the trial.</p>
+          </div>
+        </div>
+        <div className="dialog-actions">
+          <button type="button" className="button button-secondary" onClick={() => businessDialog.current?.close()}>Cancel</button>
+          <button type="button" className="button button-primary" onClick={() => {
+            businessDialog.current?.close();
+            onBusinessUpgrade();
+          }}>{BUSINESS_PLAN.cta}</button>
+        </div>
+      </dialog>
     </div>
   );
 }

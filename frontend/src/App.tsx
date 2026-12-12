@@ -856,7 +856,12 @@ function Dashboard({ currentUser, demoAccountId: demoId, onSignOut }: { currentU
           )}
 
           {page === "plan" && demoAccount && (
-            <PlanUsagePage account={demoAccount} locationCount={countDemoLocations(demoAccount.id)} onUpgrade={upgradeToPro} />
+            <PlanUsagePage
+              account={demoAccount}
+              locationCount={countDemoLocations(demoAccount.id)}
+              onUpgrade={upgradeToPro}
+              onBusinessUpgrade={() => upgradeDemoAccount(demoAccount.id, "business")}
+            />
           )}
 
           {page === "sync" && (

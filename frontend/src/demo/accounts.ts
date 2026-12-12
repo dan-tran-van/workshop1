@@ -16,6 +16,12 @@ export type DemoUsage = {
   reviewsAnalyzed: number;
 };
 
+type BusinessTrialReturnPlan = {
+  planId: Exclude<PlanId, "business">;
+  billing: BillingCycle;
+  trialEndsAt: string | null;
+};
+
 export type DemoAccount = {
   id: number;
   fullName: string;
@@ -26,6 +32,7 @@ export type DemoAccount = {
   billing: BillingCycle;
   createdAt: string;
   trialEndsAt: string | null;
+  businessTrialReturnPlan?: BusinessTrialReturnPlan;
   usage: DemoUsage;
 };
 
@@ -83,7 +90,10 @@ export function getDemoAccount(id: number): DemoAccount | null {
 
   return saveDemoAccount({
     ...account,
-    ...(expired ? { planId: "free", billing: "monthly", trialEndsAt: null } : {}),
+    ...(expired ? {
+      ...(account.businessTrialReturnPlan ?? { planId: "free", billing: "monthly", trialEndsAt: null }),
+      businessTrialReturnPlan: undefined,
+    } : {}),
     usage: account.usage.period === period ? account.usage : { period, reviewsAnalyzed: 0 },
   });
 }
@@ -138,14 +148,18 @@ export async function authenticateDemoAccount(email: string, password: string): 
   return getDemoAccount(account.id);
 }
 
-export function upgradeDemoAccount(id: number): DemoAccount | null {
+export function upgradeDemoAccount(id: number, target: "pro" | "business" = "pro"): DemoAccount | null {
   const account = getDemoAccount(id);
-  if (!account || account.planId !== "free") return account;
-  const pro = getPlan("pro");
+  if (!account || account.planId === target || account.planId === "business") return account;
+  const plan = getPlan(target);
   return saveDemoAccount({
     ...account,
-    planId: "pro",
-    trialEndsAt: new Date(Date.now() + pro.trialDays * 86_400_000).toISOString(),
+    planId: target,
+    trialEndsAt: new Date(Date.now() + plan.trialDays * 86_400_000).toISOString(),
+    ...(target === "business" ? {
+      billing: "monthly",
+      businessTrialReturnPlan: { planId: account.planId, billing: account.billing, trialEndsAt: account.trialEndsAt },
+    } : {}),
   });
 }
 

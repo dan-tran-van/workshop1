@@ -6,7 +6,7 @@ import { usePlanCatalogue } from "./usePlanCatalogue";
 const FAQ = [
   { q: "Is the Free plan really free?", a: "Yes. The Free plan has no time limit and never asks for a card." },
   { q: "What happens after the Pro trial?", a: "The 14-day trial is simulated. It never starts a paid subscription." },
-  { q: "What happens after the Business trial?", a: `After ${BUSINESS_PLAN.trialDays} days, your demo workspace switches to Free. No payment is collected.` },
+  { q: "What happens after the Business trial?", a: `After ${BUSINESS_PLAN.trialDays} days, your previous plan resumes. New demo accounts switch to Free. No payment is collected.` },
   { q: "Can I try Pro from a Free workspace?", a: "Yes. Open Plan & usage in your Free workspace to start a demo Pro trial." },
   { q: "Do I need a card to try Pro?", a: "No. Demo checkout shows the selected price and billing cycle without collecting payment details." },
 ];
