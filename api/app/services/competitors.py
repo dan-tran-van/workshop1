@@ -104,9 +104,14 @@ def build_competitive_set(db: Session, restaurant: Restaurant, can_edit: bool) -
     excluded_ids = {other.id for other in kept} | {other.id for other in dismissed}
     pool = [other for other in others if other.id not in excluded_ids]
 
-    similarity_scores = rank_restaurants_by_embedding_similarity(
-        db, restaurant.id, [other.id for other in kept + pool]
-    )
+    try:
+        similarity_scores = rank_restaurants_by_embedding_similarity(
+            db, restaurant.id, [other.id for other in kept + pool]
+        )
+    except Exception as exc:
+        # Pinecone unavailable (e.g. quota): rank by review counts and volume only.
+        logger.warning("Embedding similarity ranking unavailable, using fallback order: %s", exc)
+        similarity_scores = {}
 
     pool.sort(key=lambda other: (
         0 if counts.get(other.id, 0) > 0 else 1,
@@ -204,16 +209,8 @@ def list_manual_candidates(db: Session, restaurant: Restaurant, query: Optional[
             and settings.PINECONE_API_KEY.strip()
             and settings.PINECONE_INDEX_NAME.strip()
         ):
-            query_vectors = embed_texts([query])
-            if query_vectors:
-                matches = search_similar_reviews(
-                    db,
-                    query_vectors[0],
-                    model=settings.OPENAI_EMBEDDING_MODEL,
-                    restaurant_ids=eligible_ids,
-                    limit=limit * 3,
-                    min_similarity=0.25,
-                )
+            matches = _semantic_matches_or_empty(db, query, eligible_ids, limit)
+            if matches:
                 semantic_order: List[int] = []
                 for match in matches:
                     rid = match.review.restaurant_id
@@ -230,6 +227,25 @@ def list_manual_candidates(db: Session, restaurant: Restaurant, query: Optional[
                     results.extend(by_id[rid] for rid in semantic_order if rid in by_id)
 
     return [_serialize(other) for other in results[:limit]]
+
+
+def _semantic_matches_or_empty(db: Session, query: str, restaurant_ids: List[int], limit: int) -> List[Any]:
+    """Semantic review matches for the query, or [] when embeddings/Pinecone are unavailable."""
+    try:
+        query_vectors = embed_texts([query])
+        if not query_vectors:
+            return []
+        return search_similar_reviews(
+            db,
+            query_vectors[0],
+            model=settings.OPENAI_EMBEDDING_MODEL,
+            restaurant_ids=restaurant_ids,
+            limit=limit * 3,
+            min_similarity=0.25,
+        )
+    except Exception as exc:
+        logger.warning("Semantic restaurant search unavailable, using keyword results only: %s", exc)
+        return []
 
 
 def set_selection(db: Session, restaurant: Restaurant, competitor: Restaurant, status: str, user_id: int) -> None:
