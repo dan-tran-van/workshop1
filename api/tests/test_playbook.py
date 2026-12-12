@@ -136,12 +136,12 @@ class PlaybookTestCase(BackendTestCase):
              patch.object(settings, "PINECONE_API_KEY", "pc-key"), \
              patch.object(settings, "PINECONE_INDEX_NAME", "idx"), \
              patch("app.services.playbook.search_reviews", side_effect=self._fake_search_reviews(own_ids, rival_ids)), \
-             patch("app.services.playbook.build_structured_chain", return_value=fake_chain):
+             patch("app.services.playbook.build_function_calling_chain", return_value=fake_chain):
             res1 = self.client.post(f"/restaurants/{own_id}/competitors/playbook", json={"window_days": 60})
             self.assertEqual(res1.status_code, 200, res1.text)
             body1 = res1.json()
             self.assertFalse(body1["cached"])
-            self.assertEqual(body1["model"], "gpt-4o-mini")
+            self.assertEqual(body1["model"], settings.OPENAI_MODEL)
             self.assertTrue(body1["rival_weaknesses"])
             self.assertTrue(body1["operational_moves"])
             self.assertTrue(body1["marketing_assets"])
@@ -188,7 +188,7 @@ class PlaybookTestCase(BackendTestCase):
              patch.object(settings, "PINECONE_API_KEY", "pc-key"), \
              patch.object(settings, "PINECONE_INDEX_NAME", "idx"), \
              patch("app.services.playbook.search_reviews", side_effect=self._fake_search_reviews(own_ids, rival_ids)), \
-             patch("app.services.playbook.build_structured_chain", return_value=fake_chain):
+             patch("app.services.playbook.build_function_calling_chain", return_value=fake_chain):
             res_analyst = self.client.post(f"/restaurants/{own_id}/competitors/playbook", json={})
             self.assertEqual(res_analyst.status_code, 200)
 
@@ -230,7 +230,7 @@ class PlaybookTestCase(BackendTestCase):
              patch.object(settings, "PINECONE_API_KEY", "pc-key"), \
              patch.object(settings, "PINECONE_INDEX_NAME", "idx"), \
              patch("app.services.playbook.search_reviews", side_effect=self._fake_search_reviews(own_ids, rival_ids)), \
-             patch("app.services.playbook.build_structured_chain", return_value=fake_chain):
+             patch("app.services.playbook.build_function_calling_chain", return_value=fake_chain):
             res = self.client.post(f"/restaurants/{own_id}/competitors/playbook", json={})
             self.assertEqual(res.status_code, 200, res.text)
             body = res.json()
@@ -289,7 +289,7 @@ class PlaybookTestCase(BackendTestCase):
              patch.object(settings, "PINECONE_API_KEY", "pc-key"), \
              patch.object(settings, "PINECONE_INDEX_NAME", "idx"), \
              patch("app.services.playbook.search_reviews", side_effect=self._fake_search_reviews(own_ids, rival_ids)), \
-             patch("app.services.playbook.build_structured_chain", return_value=fake_chain):
+             patch("app.services.playbook.build_function_calling_chain", return_value=fake_chain):
             res1 = self.client.post(f"/restaurants/{own_id}/competitors/playbook", json={
                 "window_days": 60,
                 "tone": "storytelling",

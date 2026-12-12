@@ -34,6 +34,17 @@ def _provider_kwargs() -> Dict[str, Any]:
     return kwargs
 
 
+def _embedding_kwargs() -> Dict[str, Any]:
+    """Embedding credentials; fall back to the chat provider when no dedicated ones are set."""
+    kwargs = _provider_kwargs()
+    if settings.EMBEDDING_API_KEY.strip():
+        kwargs["api_key"] = settings.EMBEDDING_API_KEY.strip()
+        kwargs.pop("base_url", None)
+    if settings.EMBEDDING_BASE_URL.strip():
+        kwargs["base_url"] = settings.EMBEDDING_BASE_URL.strip()
+    return kwargs
+
+
 def get_chat_model(model: Optional[str] = None, temperature: float = 0.2) -> BaseChatModel:
     """Build the chat model used for analysis and explanations."""
     return ChatOpenAI(
@@ -49,7 +60,7 @@ def get_embeddings_model(model: str) -> Embeddings:
         model=model,
         # Send raw text as before; token-length checking would download tiktoken files at runtime.
         check_embedding_ctx_length=False,
-        **_provider_kwargs(),
+        **_embedding_kwargs(),
     )
 
 
@@ -71,6 +82,26 @@ def build_structured_chain(
     ])
     chat_model = get_chat_model(model, temperature).bind(response_format={"type": "json_object"})
     return prompt | chat_model | PydanticOutputParser(pydantic_object=schema)
+
+
+def build_function_calling_chain(
+    system_prompt: str,
+    schema: Type[SchemaT],
+    model: Optional[str] = None,
+    temperature: float = 0.2,
+) -> Runnable:
+    """Return `prompt | model.with_structured_output(schema, method="function_calling")`.
+
+    Unlike JSON mode, the schema is sent to the model as a tool, so every required field must be
+    filled in. Invoke with {"user_prompt": ...}; the result is a `schema` instance, or None if the
+    model returned no parseable tool call (callers treat None as a failure).
+    """
+    prompt = ChatPromptTemplate.from_messages([
+        SystemMessage(content=system_prompt),
+        ("human", "{user_prompt}"),
+    ])
+    chat_model = get_chat_model(model, temperature)
+    return prompt | chat_model.with_structured_output(schema, method="function_calling")
 
 
 def build_conversational_chain(

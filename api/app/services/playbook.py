@@ -25,7 +25,7 @@ from app.services.competitors import (
     _rows_from_context,
     aspect_label,
 )
-from app.services.llm import build_structured_chain, resolve_chat_model_name
+from app.services.llm import build_function_calling_chain, resolve_chat_model_name
 from app.services.vector_store import search_reviews
 
 try:
@@ -343,8 +343,10 @@ def _node_synthesize_playbook(state: PlaybookGraphState) -> Dict[str, Any]:
 
     model_name = resolve_chat_model_name()
     try:
-        chain = build_structured_chain(SYSTEM_PROMPT, PlaybookLLMOutput, model=model_name, temperature=0.2)
-        parsed: PlaybookLLMOutput = chain.invoke({"user_prompt": "\n".join(prompt_lines)})
+        chain = build_function_calling_chain(SYSTEM_PROMPT, PlaybookLLMOutput, model=model_name, temperature=0.2)
+        parsed = chain.invoke({"user_prompt": "\n".join(prompt_lines)})
+        if parsed is None:
+            raise ValueError("Model returned no parseable PlaybookLLMOutput tool call")
         return {"llm_output": parsed.model_dump(), "model_name": model_name, "validation_error": None}
     except Exception as exc:
         logger.warning("Playbook LLM synthesis failed: %s", exc)
