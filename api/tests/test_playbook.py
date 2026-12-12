@@ -68,6 +68,7 @@ class PlaybookTestCase(BackendTestCase):
         rival = self.place("Harbor Grill")
         own_ids = self.add_reviews(own["id"], "Friday dinner wait was short and service was fast.", [5.0, 5.0, 4.5])
         rival_ids = self.add_reviews(rival["id"], "Waited 45 minutes on Friday night for drinks, terrible wait.", [2.0, 1.5, 2.0])
+        self.select_competitors(own["id"], rival["id"])
         return own["id"], rival["id"], own_ids, rival_ids
 
     def _fake_search_reviews(self, own_ids: list[int], rival_ids: list[int]):

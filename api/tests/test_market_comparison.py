@@ -9,7 +9,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tests.support import BackendTestCase, settings
-from app.models import Review
+from app.models import CompetitorSelection, Review
 from app.services.vector_store import store_review_embedding
 
 PASSWORD = "secure-test-password-123"
@@ -19,8 +19,6 @@ class MarketComparisonTestCase(BackendTestCase):
     def setUp(self) -> None:
         super().setUp()
         self.resources.enter_context(patch.object(settings, "MIN_REVIEWS_PER_CRITERION", 3))
-        self.resources.enter_context(patch.object(settings, "COMPETITOR_MIN_SUGGESTIONS", 5))
-        self.resources.enter_context(patch.object(settings, "COMPETITOR_MAX_SUGGESTIONS", 10))
         self.place_counter = 0
         self.review_counter = 0
 
@@ -55,113 +53,106 @@ class MarketComparisonTestCase(BackendTestCase):
 
 
 class TestCompetitiveSet(MarketComparisonTestCase):
-    def test_reviewed_competitors_rank_first_then_closest_google_review_volume(self) -> None:
-        own = self.place("Own Kitchen", 500)
-        far_reviewed = self.place("Far Reviewed", 100)
-        near_reviewed = self.place("Near Reviewed", 480)
-        near_unreviewed = self.place("Near Unreviewed", 500)
-        far_unreviewed = self.place("Far Unreviewed", 2000)
-        self.add_reviews(far_reviewed["id"], "Delicious food", [4.0])
-        self.add_reviews(near_reviewed["id"], "Delicious food", [4.0])
-        self.as_owner_of(own["id"])
-
-        body = self.client.get(f"/restaurants/{own['id']}/competitors").json()
-
-        self.assertEqual([item["restaurant_id"] for item in body["competitors"]],
-                         [near_reviewed["id"], far_reviewed["id"], near_unreviewed["id"], far_unreviewed["id"]])
-        first = body["competitors"][0]
-        self.assertEqual(first["source"], "SUGGESTED")
-        self.assertTrue(first["scorable"])
-        self.assertIsNone(first["distance_m"])
-        self.assertIsNone(first["cuisine"])
-        self.assertIsNone(first["price_level"])
-        self.assertTrue(first["reasons"])
-        self.assertFalse(body["competitors"][2]["scorable"])
-        self.assertTrue(body["can_edit"])
-        self.assertTrue(body["data_limitations"])
-
-    def test_fewer_than_minimum_matches_shows_notice_with_found_count(self) -> None:
-        own = self.place("Own Kitchen")
-        self.place("Only Rival")
-        self.as_owner_of(own["id"])
-
-        body = self.client.get(f"/restaurants/{own['id']}/competitors").json()
-
-        self.assertEqual(body["matching_count"], 1)
-        self.assertEqual(len(body["competitors"]), 1)
-        self.assertIn("Only 1 matching places", body["notice"])
-        self.assertIn("expanding the radius", body["notice"])
-
-    def test_suggestions_are_capped_and_pinned_competitor_is_always_kept(self) -> None:
-        own = self.place("Own Kitchen", 100)
-        rivals = [self.place(f"Rival {index}", 100 + index * 10) for index in range(12)]
-        self.as_owner_of(own["id"])
-        url = f"/restaurants/{own['id']}/competitors"
-
-        initial = self.client.get(url).json()
-        self.assertEqual(len(initial["competitors"]), 10)
-        last = rivals[-1]
-        self.assertNotIn(last["id"], [item["restaurant_id"] for item in initial["competitors"]])
-
-        pinned = self.client.put(f"{url}/{last['id']}", json={"status": "PINNED"})
-        self.assertEqual(pinned.status_code, 200, pinned.text)
-        competitors = pinned.json()["competitors"]
-        self.assertEqual(len(competitors), 10)
-        self.assertEqual((competitors[0]["restaurant_id"], competitors[0]["source"]), (last["id"], "PINNED"))
-        self.assertIn("Pinned by you", competitors[0]["reasons"])
-
-        refreshed = self.client.get(url).json()
-        self.assertEqual(refreshed["competitors"][0]["restaurant_id"], last["id"])
-
-    def test_dismissed_competitor_is_not_suggested_again_until_restored(self) -> None:
+    def test_competitive_set_is_empty_until_the_owner_selects_competitors(self) -> None:
         own = self.place("Own Kitchen")
         rival = self.place("Rival")
-        other = self.place("Other")
+        self.add_reviews(rival["id"], "Delicious food", [4.0, 4.0, 4.0])
         self.as_owner_of(own["id"])
         url = f"/restaurants/{own['id']}/competitors"
 
-        dismissed = self.client.put(f"{url}/{rival['id']}", json={"status": "DISMISSED"}).json()
-        self.assertEqual([item["restaurant_id"] for item in dismissed["competitors"]], [other["id"]])
-        self.assertEqual(dismissed["dismissed"], [{"restaurant_id": rival["id"], "name": "Rival"}])
-        self.assertNotIn(rival["id"], [item["restaurant_id"] for item in self.client.get(url).json()["competitors"]])
+        body = self.client.get(url).json()
+        self.assertEqual(body["competitors"], [])
+        self.assertEqual(body["scored_competitor_count"], 0)
+        self.assertTrue(body["can_edit"])
+        self.assertIsNone(body["notice"])
+        self.assertEqual(self.client.get(f"{url}/gap").json()["competitors_considered"], 0)
 
-        restored = self.client.delete(f"{url}/{rival['id']}").json()
-        self.assertIn(rival["id"], [item["restaurant_id"] for item in restored["competitors"]])
-        self.assertEqual(restored["dismissed"], [])
+    def test_owner_selects_and_removes_competitors(self) -> None:
+        own = self.place("Own Kitchen")
+        first = self.place("First Pick", 250)
+        second = self.place("Second Pick")
+        self.place("Not Picked")
+        self.add_reviews(first["id"], "Delicious food", [4.0])
+        self.as_owner_of(own["id"])
+        url = f"/restaurants/{own['id']}/competitors"
 
-    def test_manual_competitor_joins_the_set_and_is_scored_like_suggestions(self) -> None:
-        own = self.place("Own Kitchen", 100)
-        self.place("Close One", 100)
-        self.place("Close Two", 110)
-        manual = self.place("Far Away", 9000)
+        added = self.client.put(f"{url}/{first['id']}")
+        self.assertEqual(added.status_code, 200, added.text)
+        body = self.client.put(f"{url}/{second['id']}").json()
+
+        self.assertEqual([item["restaurant_id"] for item in body["competitors"]], [first["id"], second["id"]])
+        picked = body["competitors"][0]
+        self.assertEqual((picked["name"], picked["user_rating_count"], picked["collected_review_count"]), ("First Pick", 250, 1))
+        self.assertTrue(picked["scorable"])
+        self.assertIsNone(picked["distance_m"])
+        self.assertFalse(body["competitors"][1]["scorable"])
+        self.assertEqual(body["scored_competitor_count"], 1)
+        self.assertIn("1 selected competitor has no collected reviews", body["notice"])
+        self.assertEqual(self.client.get(url).json()["competitors"], body["competitors"])
+
+        # Selecting an already selected competitor is idempotent.
+        self.assertEqual(len(self.client.put(f"{url}/{first['id']}").json()["competitors"]), 2)
+
+        removed = self.client.delete(f"{url}/{first['id']}").json()
+        self.assertEqual([item["restaurant_id"] for item in removed["competitors"]], [second["id"]])
+
+    def test_candidates_exclude_selected_competitors(self) -> None:
+        own = self.place("Own Kitchen")
+        picked = self.place("Far Away")
+        other = self.place("Far Out")
+        self.as_owner_of(own["id"])
+        url = f"/restaurants/{own['id']}/competitors"
+
+        self.assertEqual({item["restaurant_id"] for item in self.client.get(f"{url}/candidates?q=far").json()},
+                         {picked["id"], other["id"]})
+        self.client.put(f"{url}/{picked['id']}")
+        self.assertEqual([item["restaurant_id"] for item in self.client.get(f"{url}/candidates?q=far").json()],
+                         [other["id"]])
+        self.assertNotIn(own["id"], [item["restaurant_id"] for item in self.client.get(f"{url}/candidates").json()])
+
+    def test_selected_competitor_is_scored_in_the_gap_table(self) -> None:
+        own = self.place("Own Kitchen")
+        manual = self.place("Far Away")
+        ignored = self.place("Not Selected")
         self.add_reviews(manual["id"], "Delicious food", [5.0, 5.0, 5.0])
+        self.add_reviews(ignored["id"], "Delicious food", [1.0, 1.0, 1.0])
         self.add_reviews(own["id"], "Delicious food", [3.0, 3.0, 3.0])
         self.as_owner_of(own["id"])
         url = f"/restaurants/{own['id']}/competitors"
 
-        with patch.object(settings, "COMPETITOR_MAX_SUGGESTIONS", 1):
-            candidates = self.client.get(f"{url}/candidates?q=far").json()
-            self.assertEqual([item["restaurant_id"] for item in candidates], [manual["id"]])
-            # Reviewed competitors rank first, so remove it from the suggestion to prove manual adds work.
-            self.client.put(f"{url}/{manual['id']}", json={"status": "DISMISSED"})
-            added = self.client.put(f"{url}/{manual['id']}", json={"status": "MANUAL"}).json()
-            gap = self.client.get(f"{url}/gap").json()
+        self.client.put(f"{url}/{manual['id']}")
+        gap = self.client.get(f"{url}/gap").json()
 
-        self.assertEqual(added["competitors"][0]["restaurant_id"], manual["id"])
-        self.assertEqual(added["competitors"][0]["source"], "MANUAL")
-        self.assertEqual(added["dismissed"], [])
+        self.assertEqual(gap["competitors_considered"], 1)
         food = next(row for row in gap["rows"] if row["aspect"] == "food")
+        self.assertEqual(food["competitor_avg"], 5.0)
         self.assertEqual(food["leader"]["restaurant_id"], manual["id"])
         self.assertEqual(food["status"], "LEARN")
+
+    def test_legacy_pinned_rows_count_and_dismissed_rows_are_ignored(self) -> None:
+        own = self.place("Own Kitchen")
+        pinned = self.place("Pinned Before")
+        dismissed = self.place("Dismissed Before")
+        self.db.add_all([
+            CompetitorSelection(restaurant_id=own["id"], competitor_id=pinned["id"], status="PINNED"),
+            CompetitorSelection(restaurant_id=own["id"], competitor_id=dismissed["id"], status="DISMISSED"),
+        ])
+        self.db.commit()
+        self.as_owner_of(own["id"])
+        url = f"/restaurants/{own['id']}/competitors"
+
+        self.assertEqual([item["restaurant_id"] for item in self.client.get(url).json()["competitors"]], [pinned["id"]])
+        self.assertIn(dismissed["id"], [item["restaurant_id"] for item in self.client.get(f"{url}/candidates").json()])
+        readded = self.client.put(f"{url}/{dismissed['id']}").json()
+        self.assertEqual([item["restaurant_id"] for item in readded["competitors"]], [pinned["id"], dismissed["id"]])
 
     def test_invalid_selections_are_rejected(self) -> None:
         own = self.place("Own Kitchen")
         self.as_owner_of(own["id"])
         url = f"/restaurants/{own['id']}/competitors"
 
-        self.assertEqual(self.client.put(f"{url}/{own['id']}", json={"status": "PINNED"}).status_code, 422)
-        self.assertEqual(self.client.put(f"{url}/999", json={"status": "PINNED"}).status_code, 404)
-        self.assertEqual(self.client.put(f"{url}/999", json={"status": "SUGGESTED"}).status_code, 422)
+        self.assertEqual(self.client.put(f"{url}/{own['id']}").status_code, 422)
+        self.assertEqual(self.client.put(f"{url}/999").status_code, 404)
 
 
 class TestMarketComparisonAccess(MarketComparisonTestCase):
@@ -181,14 +172,14 @@ class TestMarketComparisonAccess(MarketComparisonTestCase):
         self.assertEqual(view.status_code, 200)
         self.assertFalse(view.json()["can_edit"])
         self.assertEqual(self.client.get(f"{url}/gap").status_code, 200)
-        self.assertEqual(self.client.put(f"{url}/{rival['id']}", json={"status": "PINNED"}).status_code, 403)
+        self.assertEqual(self.client.put(f"{url}/{rival['id']}").status_code, 403)
         self.assertEqual(self.client.delete(f"{url}/{rival['id']}").status_code, 403)
         self.assertEqual(self.client.get(f"{url}/candidates").status_code, 200)
 
         self.login_as("owner@example.com")
         self.assertEqual(self.client.get(url).status_code, 200)
         self.assertEqual(self.client.get(f"/restaurants/{rival['id']}/competitors").status_code, 404)
-        self.assertEqual(self.client.put(f"/restaurants/{rival['id']}/competitors/{own['id']}", json={"status": "PINNED"}).status_code, 404)
+        self.assertEqual(self.client.put(f"/restaurants/{rival['id']}/competitors/{own['id']}").status_code, 404)
 
 
 class TestCriteriaGap(MarketComparisonTestCase):
@@ -214,6 +205,7 @@ class TestCriteriaGap(MarketComparisonTestCase):
         self.add_reviews(strong["id"], "Fair price", [4.0, 4.0, 4.0])
         # hygiene: no competitor reaches the threshold -> not enough data.
         self.add_reviews(own["id"], "Very clean", [4.0, 4.0, 4.0])
+        self.select_competitors(own["id"], strong["id"], steady["id"], thin["id"])
         return own, strong, steady
 
     def rows(self, own_id: int) -> dict:
@@ -308,35 +300,7 @@ class TestCriteriaGap(MarketComparisonTestCase):
         self.assertTrue(2 <= len(body["evidence"]) <= 3)
 
 
-class TestEmbeddingCompetitorLookup(MarketComparisonTestCase):
-    def test_competitive_set_prefers_semantically_similar_competitors_over_volume(self) -> None:
-        own = self.place("Own Ramen", 500)
-        closer_volume_different_style = self.place("Steakhouse", 495)
-        farther_volume_similar_style = self.place("Ramen House", 120)
-        self.add_reviews(own["id"], "Rich tonkotsu broth and handmade noodles", [5.0])
-        self.add_reviews(closer_volume_different_style["id"], "Dry aged ribeye steak and wine", [4.5])
-        self.add_reviews(farther_volume_similar_style["id"], "Authentic tonkotsu ramen and pork belly", [4.6])
-
-        own_rev = self.db.query(Review).filter(Review.restaurant_id == own["id"]).first()
-        steak_rev = self.db.query(Review).filter(Review.restaurant_id == closer_volume_different_style["id"]).first()
-        ramen_rev = self.db.query(Review).filter(Review.restaurant_id == farther_volume_similar_style["id"]).first()
-
-        model = settings.OPENAI_EMBEDDING_MODEL
-        store_review_embedding(self.db, own_rev.id, [1.0, 0.0, 0.0], model)
-        store_review_embedding(self.db, steak_rev.id, [0.0, 1.0, 0.0], model)
-        store_review_embedding(self.db, ramen_rev.id, [0.95, 0.05, 0.0], model)
-        self.as_owner_of(own["id"])
-
-        body = self.client.get(f"/restaurants/{own['id']}/competitors").json()
-
-        self.assertEqual(
-            [item["restaurant_id"] for item in body["competitors"]],
-            [farther_volume_similar_style["id"], closer_volume_different_style["id"]],
-        )
-        self.assertTrue(
-            any("similar guest review profile" in reason for reason in body["competitors"][0]["reasons"])
-        )
-
+class TestSemanticCandidateSearch(MarketComparisonTestCase):
     def test_manual_candidates_combines_lexical_and_semantic_matches(self) -> None:
         own = self.place("Own Kitchen", 200)
         lexical_match = self.place("Noodle Bar", 150)

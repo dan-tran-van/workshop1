@@ -32,8 +32,6 @@ class Settings(BaseSettings):
     REVIEW_DUPLICATE_SIMILARITY_THRESHOLD: float = 0.92
     REVIEW_SPAM_SCORE_THRESHOLD: float = 0.65
     # Market comparison (US-01 competitive set, US-02 criteria gap).
-    COMPETITOR_MIN_SUGGESTIONS: int = 5
-    COMPETITOR_MAX_SUGGESTIONS: int = 10
     # Demo default is 3 because the mock datasets hold at most 5 reviews per HCMC restaurant.
     # Production should use 20 (the value named in US-02).
     MIN_REVIEWS_PER_CRITERION: int = 3
