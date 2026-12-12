@@ -125,8 +125,8 @@ export function MarketComparisonPage({
     if (restaurantId !== null) void load(restaurantId);
   }, [load, restaurantId]);
 
-  async function changeSelection(competitorId: number, status: CompetitorSelectionStatus | null) {
-    if (restaurantId === null) return;
+  async function changeSelection(competitorId: number, status: CompetitorSelectionStatus | null): Promise<boolean> {
+    if (restaurantId === null) return false;
     setBusyCompetitorId(competitorId);
     setError("");
     try {
@@ -137,8 +137,10 @@ export function MarketComparisonPage({
       setCompetitiveSet(updated);
       resetExplanations();
       await loadGap(restaurantId);
+      return true;
     } catch (updateError) {
       setError(updateError instanceof Error ? updateError.message : "Unable to update the competitive set.");
+      return false;
     } finally {
       setBusyCompetitorId(null);
     }
@@ -366,8 +368,9 @@ export function MarketComparisonPage({
           request={request}
           onClose={() => setAddOpen(false)}
           onAdd={async (competitorId) => {
-            await changeSelection(competitorId, "MANUAL");
-            setAddOpen(false);
+            const added = await changeSelection(competitorId, "MANUAL");
+            if (added) setAddOpen(false);
+            return added;
           }}
         />
       )}
@@ -379,7 +382,7 @@ function AddCompetitorDialog({ restaurantId, request, onClose, onAdd }: {
   restaurantId: number;
   request: RequestFn;
   onClose: () => void;
-  onAdd: (competitorId: number) => Promise<void>;
+  onAdd: (competitorId: number) => Promise<boolean>;
 }) {
   const [query, setQuery] = useState("");
   const [candidates, setCandidates] = useState<CompetitorCandidate[]>([]);
@@ -388,25 +391,37 @@ function AddCompetitorDialog({ restaurantId, request, onClose, onAdd }: {
   const [error, setError] = useState("");
 
   useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError("");
+    setCandidates([]);
     const timer = window.setTimeout(() => {
-      setLoading(true);
-      setError("");
       request<CompetitorCandidate[]>(`/restaurants/${restaurantId}/competitors/candidates?limit=20${query.trim() ? `&q=${encodeURIComponent(query.trim())}` : ""}`)
-        .then(setCandidates)
-        .catch((loadError: unknown) => setError(loadError instanceof Error ? loadError.message : "Unable to load restaurants."))
-        .finally(() => setLoading(false));
+        .then((results) => {
+          if (active) setCandidates(results);
+        })
+        .catch((loadError: unknown) => {
+          if (active) setError(loadError instanceof Error ? loadError.message : "Unable to load restaurants.");
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
     }, query ? 250 : 0);
-    return () => window.clearTimeout(timer);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
   }, [query, request, restaurantId]);
 
   return (
     <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <section className="add-dialog" role="dialog" aria-modal="true" aria-labelledby="add-competitor-title">
         <div className="dialog-heading">
-          <div><span className="section-kicker">COMPETITIVE SET</span><h2 id="add-competitor-title">Add a competitor</h2><p>Search workspace restaurants by name, address, or guest review topic (semantic search).</p></div>
+          <div><span className="section-kicker">COMPETITIVE SET</span><h2 id="add-competitor-title">Add a competitor</h2><p>Choose a suggested restaurant or enter its name to find it in your workspace.</p></div>
           <button type="button" className="quiet-icon-button" aria-label="Close dialog" onClick={onClose}>×</button>
         </div>
-        <label className="search-field market-search"><Search size={14} /><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder='Search by name, address, or review topic (e.g. "truffle pasta")' aria-label="Search restaurants" /></label>
+        <label className="search-field market-search"><Search size={14} /><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Enter a competitor restaurant name" aria-label="Search restaurants by name" /></label>
+        <p className="market-search-hint">Only restaurants already in this workspace can be added. External restaurant lookup is not available yet.</p>
         {error && <div className="error-banner"><CircleHelp size={16} /><span>{error}</span></div>}
         {loading ? (
           <div className="loading-state"><LoaderCircle size={16} className="spin" /><span>Loading restaurants...</span></div>
@@ -415,14 +430,21 @@ function AddCompetitorDialog({ restaurantId, request, onClose, onAdd }: {
             {candidates.map((candidate) => (
               <li key={candidate.restaurant_id}>
                 <div><strong>{candidate.name}</strong><span className="muted">{candidate.address ?? "No address"} · {candidate.collected_review_count} collected reviews</span></div>
-                <button type="button" className="button button-secondary" disabled={adding !== null} onClick={async () => { setAdding(candidate.restaurant_id); await onAdd(candidate.restaurant_id); setAdding(null); }}>
-                  {adding === candidate.restaurant_id ? <LoaderCircle size={14} className="spin" /> : <Plus size={14} />} Add
+                <button type="button" className="button button-secondary" disabled={adding !== null} onClick={async () => {
+                  setAdding(candidate.restaurant_id);
+                  try {
+                    await onAdd(candidate.restaurant_id);
+                  } finally {
+                    setAdding(null);
+                  }
+                }}>
+                  {adding === candidate.restaurant_id ? <LoaderCircle size={14} className="spin" /> : <Plus size={14} />} Add to comparison
                 </button>
               </li>
             ))}
           </ul>
         ) : (
-          <p className="empty-inline">No matching restaurants that are not already in your competitive set.</p>
+          <p className="empty-inline">{query.trim() ? `No workspace restaurants match "${query.trim()}".` : "There are no restaurants available to add."} Add a restaurant to the workspace before comparing it here.</p>
         )}
       </section>
     </div>

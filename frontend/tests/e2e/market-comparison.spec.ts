@@ -103,7 +103,11 @@ async function installMarketMocks(page: Page, role: "OWNER" | "ANALYST") {
       });
     }
     if (path === "/restaurants/1/competitors/candidates") {
-      return reply(basePlaces.filter((place) => !["PINNED", "MANUAL"].includes(selections.get(place.restaurant_id) ?? ""))
+      const query = new URL(request.url()).searchParams.get("q")?.trim().toLowerCase();
+      return reply(basePlaces.filter((place) => (
+        !["PINNED", "MANUAL"].includes(selections.get(place.restaurant_id) ?? "")
+        && (!query || place.name.toLowerCase().includes(query))
+      ))
         .map((place) => ({ ...place, address: null })));
     }
     const selectionMatch = path.match(/^\/restaurants\/1\/competitors\/(\d+)$/);
@@ -158,7 +162,12 @@ test("owners can pin, dismiss, restore and manually add competitors", async ({ p
 
   await page.getByRole("button", { name: "Add competitor" }).click();
   const dialog = page.getByRole("dialog", { name: "Add a competitor" });
-  await dialog.getByRole("listitem").filter({ hasText: "Lotus Garden" }).getByRole("button", { name: "Add" }).click();
+  await expect(dialog.getByText("Only restaurants already in this workspace can be added.")).toBeVisible();
+  const search = dialog.getByRole("textbox", { name: "Search restaurants by name" });
+  await search.fill("Unknown Restaurant");
+  await expect(dialog.getByText('No workspace restaurants match "Unknown Restaurant".')).toBeVisible();
+  await search.fill("Lotus Garden");
+  await dialog.getByRole("listitem").filter({ hasText: "Lotus Garden" }).getByRole("button", { name: "Add to comparison" }).click();
   await expect(dialog).toHaveCount(0);
   await expect(rows).toHaveCount(3);
   await expect(rows.filter({ hasText: "Lotus Garden" })).toContainText("Added manually");
