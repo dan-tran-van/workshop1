@@ -504,21 +504,13 @@ tbody tr:last-child td { border-bottom: 0; }
 .market-controls { display: flex; min-width: 0; align-items: center; gap: 8px; }
 .market-controls .comparison-picker { min-width: 220px; }
 .market-sort { flex: 0 0 210px; }
-.market-limitations { display: grid; gap: 4px; margin: 0 17px 15px; padding: 9px 11px; list-style: none; color: #7e8a82; background: #f7f9f7; border: 1px dashed #e2e8e3; border-radius: 6px; font-size: 8.5px; line-height: 1.45; }
-.market-limitations li { display: flex; align-items: flex-start; gap: 6px; }
-.market-limitations svg { flex: 0 0 auto; margin-top: 2px; color: #8c9c91; }
 .market-banner { margin: 0 17px 12px; }
 .market-table td { vertical-align: top; }
 .market-name { display: block; color: #36413b; font-size: 10px; }
-.market-source { display: inline-block; margin-top: 4px; padding: 2px 6px; color: #3d7552; background: #e9f5ed; border-radius: 8px; font-size: 8px; font-weight: 700; }
 .market-rating { display: inline-flex; align-items: center; gap: 3px; color: #49534c; font-weight: 700; }
 .market-rating svg { color: #d3a65b; fill: #d3a65b; }
-.market-reasons { display: grid; gap: 2px; min-width: 220px; margin: 0; padding-left: 12px; white-space: normal; line-height: 1.45; }
-.market-dismiss { color: #9e534b; }
-.market-dismiss:hover { color: #7f3c35; }
-.market-dismissed { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 11px 15px; color: #7e8a82; border-top: 1px solid #edf0ed; font-size: 9px; }
-.market-dismissed .comparison-chip { gap: 6px; color: #5d6861; background: #f0f2f0; }
-.market-dismissed .text-button { padding: 0; font-size: 8px; }
+.market-remove { color: #9e534b; }
+.market-remove:hover { color: #7f3c35; }
 .gap-table tr.gap-behind td:first-child { box-shadow: inset 3px 0 #d77b6c; }
 .gap-table tr.gap-ahead td:first-child { box-shadow: inset 3px 0 #6eaa7f; }
 .gap-table tr.gap-level td:first-child { box-shadow: inset 3px 0 #d3a65b; }
@@ -559,12 +551,6 @@ tbody tr:last-child td { border-bottom: 0; }
   .market-candidates li { align-items: flex-start; flex-direction: column; }
 }
 
-/* Semantic review search & competitor similarity badges */
-.market-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 4px; }
-.market-similarity-badge {
-  display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 10px;
-  font-size: 8.5px; font-weight: 700; color: #315d4d; background: #e9f5ed;
-}
 .review-search-page { display: grid; gap: 20px; min-width: 0; }
 .review-search-page .panel { padding: 20px 22px; }
 .review-search-page .panel-heading { padding: 0 0 14px; }
