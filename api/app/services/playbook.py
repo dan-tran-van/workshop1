@@ -100,8 +100,16 @@ class PlaybookLLMOutput(BaseModel):
     marketing_assets: List[MarketingAssetLLM] = Field(min_length=1, max_length=3)
 
 
+NO_VECTOR_MODEL_NAME = "heuristic-no-vector"
+
+
+class RetrievalUnavailableError(RuntimeError):
+    """Raised when Pinecone/vector search cannot be used; the playbook then uses SQL + rules only."""
+
+
 class PlaybookGraphState(TypedDict, total=False):
     restaurant: Restaurant
+    retrieval_degraded: bool
     db: Session
     window_days: int
     tone: str
@@ -229,15 +237,18 @@ def _retrieve_reviews_for_side(
         f"{aspect_label(a)} {'complaint slow cold expensive' if is_rival else 'great fast fresh best'}"
         for a in aspects[:2]
     )
-    result = search_reviews(
-        db,
-        query_text,
-        restaurant_ids=list(restaurant_ids),
-        limit=limit * 2,
-        max_rating=3.0 if is_rival else None,
-        min_rating=None if is_rival else 4.0,
-        published_after=since if is_rival else None,
-    )
+    try:
+        result = search_reviews(
+            db,
+            query_text,
+            restaurant_ids=list(restaurant_ids),
+            limit=limit * 2,
+            max_rating=3.0 if is_rival else None,
+            min_rating=None if is_rival else 4.0,
+            published_after=since if is_rival else None,
+        )
+    except Exception as exc:
+        raise RetrievalUnavailableError(f"Vector search unavailable: {exc}") from exc
     ids = [item["id"] for item in result.get("results", []) if isinstance(item, dict) and "id" in item]
     if ids:
         by_id = {r.id: r for r in db.query(Review).filter(Review.id.in_(ids)).all()}
@@ -285,22 +296,49 @@ def _node_score_gaps(state: PlaybookGraphState) -> Dict[str, Any]:
     }
 
 
+def _sql_reviews_for_side(
+    db: Session,
+    restaurant_ids: List[int],
+    is_rival: bool,
+    since: datetime,
+    limit: int,
+) -> List[Review]:
+    """Newest matching reviews straight from SQL, used when the vector search is unavailable."""
+    if not restaurant_ids:
+        return []
+    query = db.query(Review).filter(Review.restaurant_id.in_(restaurant_ids))
+    if is_rival:
+        # Stored timestamps are naive UTC in SQLite; compare without tzinfo.
+        query = query.filter(Review.rating <= 3.0, Review.published_at >= since.replace(tzinfo=None))
+    else:
+        query = query.filter(Review.rating >= 4.0)
+    return query.order_by(Review.published_at.desc()).limit(limit).all()
+
+
 def _node_retrieve_dual_rag(state: PlaybookGraphState) -> Dict[str, Any]:
     db = state["db"]
     restaurant = state["restaurant"]
     names = state["competitor_names"]
     competitor_ids = [cid for cid in names if cid != restaurant.id]
     since = datetime.now(timezone.utc) - timedelta(days=state["window_days"])
+    degraded = False
 
-    rival_reviews = _retrieve_reviews_for_side(
-        db, competitor_ids, state["target_aspects"], is_rival=True, since=since, limit=6
-    )
+    try:
+        rival_reviews = _retrieve_reviews_for_side(
+            db, competitor_ids, state["target_aspects"], is_rival=True, since=since, limit=6
+        )
+        own_reviews = _retrieve_reviews_for_side(
+            db, [restaurant.id], state["target_aspects"], is_rival=False, since=since, limit=6
+        )
+    except RetrievalUnavailableError as exc:
+        logger.warning("Playbook falling back to rule-based output without vector search: %s", exc)
+        degraded = True
+        rival_reviews = _sql_reviews_for_side(db, competitor_ids, True, since, limit=6)
+        own_reviews = _sql_reviews_for_side(db, [restaurant.id], False, since, limit=6)
+
     if not rival_reviews:
         raise InsufficientDataError("Competitors have no low-rated (<= 3.0) reviews to target yet.")
 
-    own_reviews = _retrieve_reviews_for_side(
-        db, [restaurant.id], state["target_aspects"], is_rival=False, since=since, limit=6
-    )
     if not own_reviews:
         # Fall back to any 4-5 star reviews of the owner's restaurant.
         own_reviews = (
@@ -310,7 +348,7 @@ def _node_retrieve_dual_rag(state: PlaybookGraphState) -> Dict[str, Any]:
             .limit(4)
             .all()
         )
-    return {"rival_reviews": rival_reviews, "own_reviews": own_reviews}
+    return {"rival_reviews": rival_reviews, "own_reviews": own_reviews, "retrieval_degraded": degraded}
 
 
 def _node_extract_patterns(state: PlaybookGraphState) -> Dict[str, Any]:
@@ -445,11 +483,13 @@ def _node_heuristic_fallback(state: PlaybookGraphState) -> Dict[str, Any]:
         ],
     }
     model_name = "heuristic-mock" if not settings.OPENAI_API_KEY else "heuristic-fallback"
+    if state.get("retrieval_degraded"):
+        model_name = NO_VECTOR_MODEL_NAME
     return {"final_payload": payload, "model_name": model_name}
 
 
 def _route_after_patterns(state: PlaybookGraphState) -> str:
-    if not settings.OPENAI_API_KEY:
+    if state.get("retrieval_degraded") or not settings.OPENAI_API_KEY:
         return "heuristic"
     return "synthesize"
 
@@ -577,6 +617,10 @@ def generate_playbook(
         "marketing_assets": final_payload.get("marketing_assets", []),
         "evidence": evidence,
     }
+
+    if response_payload["model"] == NO_VECTOR_MODEL_NAME:
+        # Do not cache degraded output: the next request should retry with vector search.
+        return response_payload
 
     row = CompetitorPlaybook(
         restaurant_id=restaurant.id,
