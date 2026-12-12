@@ -10,8 +10,9 @@ import {
   TrendingUp,
   Zap,
 } from "lucide-react";
-import { PLANS } from "../../data/plans";
+import { SIGNUP_PLANS, type PlanCatalogueLoader } from "../../data/plans";
 import { PublicFooter, PublicHeader } from "./PublicHeader";
+import { usePlanCatalogue } from "./usePlanCatalogue";
 
 const FEATURES = [
   { icon: <Sparkles size={20} />, title: "AI review insights", body: "Sentiment, aspect scores and prioritized fixes distilled from every guest review." },
@@ -28,7 +29,9 @@ const STEPS = [
   { title: "Act on what matters", body: "Get prioritized improvements and win back guests from competitors." },
 ];
 
-export function LandingPage() {
+export function LandingPage({ loadPlans }: { loadPlans: PlanCatalogueLoader }) {
+  const catalogue = usePlanCatalogue(loadPlans);
+
   return (
     <div className="mk-page mk-landing">
       <PublicHeader active="landing" />
@@ -117,20 +120,23 @@ export function LandingPage() {
               <h2>Start free, upgrade when you grow</h2>
             </div>
             <div className="mk-teaser-grid">
-              {PLANS.map((plan) => (
-                <div className={`mk-teaser${plan.highlighted ? " highlighted" : ""}`} key={plan.id}>
-                  <h3>{plan.name}</h3>
-                  <div>
-                    <p className="mk-teaser-price">${plan.annualMonthlyPrice}<span>/mo</span></p>
-                    <p className="mk-teaser-billing">
-                      {plan.monthlyPrice === 0 ? "Free forever" : `Billed $${plan.annualMonthlyPrice * 12} yearly, or $${plan.monthlyPrice} billed monthly`}
-                    </p>
-                  </div>
-                  <p>{plan.tagline}</p>
-                  <a className={`button ${plan.highlighted ? "button-primary" : "button-secondary"} mk-button`} href={`#/signup?plan=${plan.id}${plan.trialDays ? "&billing=annual" : ""}`}>{plan.cta}</a>
-                  {plan.trialDays > 0 && <p className="mk-plan-disclosure">Demo trial. No payment collected.</p>}
-                </div>
-              ))}
+              {SIGNUP_PLANS.map((plan) => {
+                const price = catalogue.find(({ plan: id }) => id.toLowerCase() === plan.id)?.price_usd_per_month ?? plan.monthlyPrice;
+                return (
+                  <article className={`mk-teaser${plan.highlighted ? " highlighted" : ""}`} key={plan.id} aria-label={`${plan.name} plan`}>
+                    <h3>{plan.name}</h3>
+                    <div>
+                      <p className="mk-teaser-price">${price}<span>/mo</span></p>
+                      <p className="mk-teaser-billing">
+                        {price === 0 ? "Free forever" : "Billed monthly"}
+                      </p>
+                    </div>
+                    <p>{plan.tagline}</p>
+                    <a className={`button ${plan.highlighted ? "button-primary" : "button-secondary"} mk-button`} href={`#/signup?plan=${plan.id}`}>{plan.cta}</a>
+                    {plan.trialDays > 0 && <p className="mk-plan-disclosure">Demo trial. No payment collected.</p>}
+                  </article>
+                );
+              })}
             </div>
             <p className="mk-center"><a className="mk-text-link" href="#/pricing?section=compare">Compare all plan features <ArrowRight size={14} /></a></p>
           </div>

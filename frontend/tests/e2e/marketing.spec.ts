@@ -9,9 +9,32 @@ test("landing page is shown to signed-out visitors", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1, name: /Hear every guest/ })).toBeVisible();
   await expect(page.getByRole("link", { name: /Start free/ }).first()).toBeVisible();
+  const teasers = page.locator(".mk-teaser-grid");
+  await expect(teasers.getByRole("article")).toHaveCount(3);
+  for (const [name, price] of [["Free", 0], ["Pro", 49], ["Business", 149]]) {
+    await expect(teasers.getByRole("article", { name: `${name} plan` })).toContainText(`$${price}/mo`);
+  }
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Pricing" }).click();
   await expect(page).toHaveURL(/#\/pricing$/);
   await expect(page.getByRole("heading", { level: 1, name: "Simple pricing for every kitchen" })).toBeVisible();
+});
+
+test("landing Business price matches the live comparison and opens its trial", async ({ page }) => {
+  await page.route("**/plans", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    await route.fulfill({
+      headers: { "access-control-allow-origin": "*" },
+      json: { plans: [{ plan: "BUSINESS", price_usd_per_month: 159, competitor_limit: null, features: [], quotas: [] }] },
+    });
+  });
+  await page.goto("/");
+  const business = page.getByRole("article", { name: "Business plan" });
+  await expect(business).toContainText("$159/mo");
+  await business.getByRole("link", { name: "Start 3-day trial" }).click();
+  await fillAccount(page);
+  await expect(page.getByRole("radio", { name: /Business.*159/ })).toBeChecked();
+  await page.goto("/#/pricing?section=compare");
+  await expect(page.getByRole("columnheader", { name: "Business $159/mo" })).toBeVisible();
 });
 
 test("landing hero and review bars respect reduced motion", async ({ page }) => {
@@ -164,19 +187,20 @@ test("free signup completes without payment and stores the mocked plan", async (
 
 test("pro signup goes through mocked checkout and starts a trial", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByText("Billed $468 yearly, or $49 billed monthly")).toBeVisible();
+  await expect(page.getByRole("article", { name: "Pro plan" })).toContainText("$49/mo");
   await page.getByRole("link", { name: "Start 14-day Pro trial" }).click();
   await expect(page.getByText(/Your account is stored in this browser/)).toBeVisible();
   await fillAccount(page);
   await expect(page.getByRole("radio", { name: /Pro/ })).toBeChecked();
   await page.getByRole("button", { name: "Continue to payment" }).click();
   await expect(page.getByText(/Demo mode:/)).toBeVisible();
-  await expect(page.getByText("$39/mo, billed $468/yr")).toBeVisible();
+  await expect(page.getByRole("definition").filter({ hasText: /^\$49\/mo$/ })).toBeVisible();
+  await expect(page.getByRole("definition").filter({ hasText: "Pro (monthly)" })).toBeVisible();
   await page.getByRole("button", { name: "Confirm subscription" }).click();
   await expect(page.getByText(/Your Pro trial for Hearth & Honey is active until/)).toBeVisible();
 
   const [stored] = await page.evaluate(() => JSON.parse(window.localStorage.getItem("gather-demo-accounts") ?? "[]"));
-  expect(stored).toMatchObject({ planId: "pro", billing: "annual" });
+  expect(stored).toMatchObject({ planId: "pro", billing: "monthly" });
   expect(stored.trialEndsAt).toBeTruthy();
 });
 

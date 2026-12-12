@@ -75,6 +75,7 @@ import {
 } from "./demo/accounts";
 import { countDemoLocations, demoAuthUser, demoRequest } from "./demo/mockApi";
 import { PLAN_LIMITS, QuotaExceededError, type QuotaKind } from "./demo/quota";
+import { QUICK_LOGIN_ACCOUNTS } from "./demo/quickLogin";
 import { LockedFeature, PlanUsagePage, UpgradeDialog } from "./components/PlanUsage";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000").replace(/\/$/, "");
@@ -294,6 +295,11 @@ function App() {
     setSetupRequired(false);
   }
 
+  async function switchAccount(email: string, password: string) {
+    signOut();
+    await signIn(email, password);
+  }
+
   if (authLoading) return <AuthLoading />;
   if (!user) {
     if (setupRequired || publicRoute.name === "login") {
@@ -301,12 +307,17 @@ function App() {
     }
     if (publicRoute.name === "pricing") return <PricingPage params={publicRoute.params} loadPlans={loadPlanCatalogue} />;
     if (publicRoute.name === "signup") return <SignupFlow key={publicRoute.params.toString()} params={publicRoute.params} loadPlans={loadPlanCatalogue} />;
-    return <LandingPage />;
+    return <LandingPage loadPlans={loadPlanCatalogue} />;
   }
-  return <Dashboard currentUser={user} demoAccountId={demoId} onSignOut={signOut} />;
+  return <Dashboard key={user.id} currentUser={user} demoAccountId={demoId} onSignOut={signOut} onSwitchAccount={switchAccount} />;
 }
 
-function Dashboard({ currentUser, demoAccountId: demoId, onSignOut }: { currentUser: AuthUser; demoAccountId: number | null; onSignOut: () => void }) {
+function Dashboard({ currentUser, demoAccountId: demoId, onSignOut, onSwitchAccount }: {
+  currentUser: AuthUser;
+  demoAccountId: number | null;
+  onSignOut: () => void;
+  onSwitchAccount: (email: string, password: string) => Promise<void>;
+}) {
   const demoAccount = useDemoAccount(demoId);
   const [upgradePrompt, setUpgradePrompt] = useState<{ kind: QuotaKind; message?: string } | null>(null);
   const [page, setPage] = useState<Page>("overview");
@@ -741,6 +752,24 @@ function Dashboard({ currentUser, demoAccountId: demoId, onSignOut }: { currentU
             <p>Get the most out of your guest insights.</p>
             <button type="button" className="help-link" onClick={() => window.open(`${API_BASE}/docs`, "_blank", "noopener,noreferrer")}>Explore API docs <ArrowRight size={13} /></button>
           </div>
+          {QUICK_LOGIN_ACCOUNTS.length > 0 && (
+            <div className="quick-login quick-login-sidebar" aria-label="Switch demo role">
+              <span className="quick-login-title">Switch role</span>
+              <div className="quick-login-buttons">
+                {QUICK_LOGIN_ACCOUNTS.map((account) => (
+                  <button
+                    key={account.email}
+                    type="button"
+                    className={`quick-login-button${account.email.toLowerCase() === currentUser.email.toLowerCase() ? " is-active" : ""}`}
+                    disabled={account.email.toLowerCase() === currentUser.email.toLowerCase()}
+                    onClick={() => { void onSwitchAccount(account.email, account.password).catch(() => undefined); }}
+                  >
+                    {account.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <button type="button" className="profile-button" onClick={onSignOut} aria-label="Sign out">
             <span className="profile-avatar">{currentUser.full_name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</span>
             <span className="profile-copy"><strong>{currentUser.full_name}</strong><span>{titleCase(currentUser.role)}</span></span>
@@ -917,6 +946,18 @@ function AuthScreen({ setupRequired, onSignIn, onBootstrap }: {
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
+  async function quickSignIn(quickEmail: string, quickPassword: string) {
+    setSubmitting(true);
+    setError("");
+    try {
+      await onSignIn(quickEmail, quickPassword);
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Unable to authenticate.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSubmitting(true);
@@ -951,6 +992,18 @@ function AuthScreen({ setupRequired, onSignIn, onBootstrap }: {
             {submitting && <LoaderCircle size={15} className="spin" />}{setupRequired ? "Create administrator" : "Sign in"}
           </button>
         </form>
+        {!setupRequired && QUICK_LOGIN_ACCOUNTS.length > 0 && (
+          <div className="quick-login" aria-label="Demo quick sign-in">
+            <span className="quick-login-title">Demo quick sign-in</span>
+            <div className="quick-login-buttons">
+              {QUICK_LOGIN_ACCOUNTS.map((account) => (
+                <button key={account.email} type="button" className="quick-login-button" disabled={submitting} onClick={() => void quickSignIn(account.email, account.password)}>
+                  {account.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         {!setupRequired && (
           <div className="mk-auth-links">
             <a href="#/"><ChevronLeft size={13} /> Back to home</a>

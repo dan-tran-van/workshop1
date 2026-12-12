@@ -70,7 +70,9 @@ workshop1/
 
 ### Option A: Docker Compose (Recommended)
 
-Get started with zero local Python dependency configuration:
+Get started with zero local Python dependency configuration. Start Docker Desktop with Linux containers enabled and check `docker compose version` and `docker info` first.
+
+See the [Docker run guide](docs/docker.md) for PowerShell setup, demo scenarios, quick sign-in, AI integrations, local TTS, public tunnels, and troubleshooting.
 
 1. **Clone the repository:**
    ```bash
@@ -86,12 +88,16 @@ Get started with zero local Python dependency configuration:
 
 3. **Start the API & Frontend services with hot-reloading:**
    ```bash
-   docker compose up --build
+   docker compose up -d --build
+   docker compose ps
+   docker compose logs --tail=50 api frontend
    ```
    - Frontend UI: [http://localhost:5173](http://localhost:5173) (create the first administrator using the bootstrap key)
    - API Base URL: [http://localhost:8000](http://localhost:8000)
    - Interactive Swagger Docs: [http://localhost:8000/docs](http://localhost:8000/docs)
    - Alternative Docs (ReDoc): [http://localhost:8000/redoc](http://localhost:8000/redoc)
+
+   Wait for the API to become healthy. Remove `AUTH_BOOTSTRAP_KEY` after creating the administrator and run `docker compose up -d api` to apply the change. For attached logs, omit `-d` from the startup command.
 
 4. **Seed the database with sample restaurants and reviews:**
    In another terminal (or while the container is running):
@@ -121,6 +127,8 @@ Get started with zero local Python dependency configuration:
    ```bash
    docker compose down
    ```
+
+   The default database remains in `api/data.db`. Use `docker compose up -d` after editing environment variables; `docker compose restart` does not apply new values.
 
 ### Option B: Local Virtual Environment
 

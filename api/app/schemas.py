@@ -461,6 +461,8 @@ class PlaybookResponse(BaseModel):
     generated_at: datetime
     cached: bool
     model: str
+    tone: Optional[PlaybookTone] = None
+    custom_prompt: Optional[str] = None
     rival_weaknesses: List[RivalWeaknessItem] = Field(default_factory=list)
     operational_moves: List[OperationalMoveItem] = Field(default_factory=list)
     marketing_assets: List[MarketingAssetItem] = Field(default_factory=list)

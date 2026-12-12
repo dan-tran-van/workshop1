@@ -18,6 +18,8 @@ from pydantic import BaseModel
 from app.config import settings
 
 DEFAULT_CHAT_MODEL = "gpt-4o-mini"
+# Passed explicitly so an empty OPENAI_BASE_URL env var (Docker Compose sets one) is never read by the SDK.
+DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
 
 SchemaT = TypeVar("SchemaT", bound=BaseModel)
 
@@ -28,10 +30,10 @@ def resolve_chat_model_name(model: Optional[str] = None) -> str:
 
 def _provider_kwargs() -> Dict[str, Any]:
     """Credentials and endpoint shared by chat and embedding models."""
-    kwargs: Dict[str, Any] = {"api_key": settings.OPENAI_API_KEY}
-    if settings.OPENAI_BASE_URL.strip():
-        kwargs["base_url"] = settings.OPENAI_BASE_URL.strip()
-    return kwargs
+    return {
+        "api_key": settings.OPENAI_API_KEY,
+        "base_url": settings.OPENAI_BASE_URL.strip() or DEFAULT_OPENAI_BASE_URL,
+    }
 
 
 def _embedding_kwargs() -> Dict[str, Any]:
@@ -39,7 +41,7 @@ def _embedding_kwargs() -> Dict[str, Any]:
     kwargs = _provider_kwargs()
     if settings.EMBEDDING_API_KEY.strip():
         kwargs["api_key"] = settings.EMBEDDING_API_KEY.strip()
-        kwargs.pop("base_url", None)
+        kwargs["base_url"] = DEFAULT_OPENAI_BASE_URL
     if settings.EMBEDDING_BASE_URL.strip():
         kwargs["base_url"] = settings.EMBEDDING_BASE_URL.strip()
     return kwargs

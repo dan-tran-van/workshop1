@@ -65,6 +65,16 @@ a { color: inherit; text-decoration: none; }
 .auth-submit { width: 100%; height: 39px; margin-top: 3px; font-size: 11px; }
 .auth-page .loading-state { min-width: 260px; }
 
+/* Demo quick sign-in (enabled only when VITE_DEMO_QUICK_LOGIN is set) */
+.quick-login { display: grid; gap: 7px; padding: 11px 12px; background: #f6f8f5; border: 1px dashed #d5dfd6; border-radius: 10px; }
+.quick-login-sidebar { margin-top: 12px; }
+.quick-login-title { color: #7e8882; font-size: 9px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; }
+.quick-login-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.quick-login-button { flex: 1 1 0; min-width: 0; height: 30px; padding: 0 8px; color: var(--green); background: #fff; border: 1px solid #dfe7df; border-radius: 6px; font-size: 10px; font-weight: 700; cursor: pointer; }
+.quick-login-button:not(:disabled):hover { color: #fff; background: var(--green); border-color: var(--green); }
+.quick-login-button:disabled { cursor: default; opacity: .6; }
+.quick-login-button.is-active { color: #fff; background: var(--green); border-color: var(--green); opacity: 1; }
+
 .main-content { width: calc(100% - 252px); min-width: 0; margin-left: 252px; }
 .topbar { display: flex; height: 64px; align-items: center; justify-content: space-between; padding: 0 43px; background: rgba(255,255,255,.75); border-bottom: 1px solid #edf0ec; }
 .breadcrumbs, .topbar-actions { display: flex; align-items: center; gap: 10px; }
@@ -820,6 +830,13 @@ tbody tr:last-child td { border-bottom: 0; }
 .playbook-prompt { flex: 1 1 220px; }
 .playbook-prompt input { width: 100%; }
 .playbook-body { display: grid; gap: 8px; padding: 0 16px 16px; }
+.playbook-ideas { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 16px 12px; font-size: 10px; }
+.playbook-idea { padding: 3px 9px; border: 1px solid #dfe5de; border-radius: 999px; background: #fff; color: #44514a; font: inherit; cursor: pointer; }
+.playbook-idea:hover { border-color: #b9c6bc; }
+.playbook-idea.active { border-color: #5c7f68; background: #eef4ef; color: #2f4d3a; }
+.playbook-hint { flex-basis: 100%; }
+.playbook-stale { display: flex; align-items: center; gap: 6px; margin: 0 16px 12px; padding: 8px 10px; border: 1px solid #f1dfb4; border-radius: 7px; background: #fdf8ec; color: #6b5420; font-size: 10px; }
+.playbook-applied { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
 .playbook-heading { display: flex; align-items: center; gap: 6px; margin: 10px 0 0; font-size: 12px; }
 .playbook-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .playbook-card { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid #e9ede7; border-radius: 8px; background: #fbfcfb; }
@@ -889,7 +906,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .mk-steps li { padding: 26px; background: #fff; border-radius: 14px; }
 .mk-step-number { display: grid; width: 34px; height: 34px; place-items: center; color: #fff; background: var(--green); border-radius: 50%; font-weight: 700; }
 
-.mk-teaser-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 380px)); justify-content: center; gap: 22px; }
+.mk-teaser-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; }
 .mk-teaser { display: grid; gap: 10px; padding: 28px; background: #fff; border: 1px solid #e6ebe6; border-radius: 16px; }
 .mk-teaser.highlighted { border: 2px solid var(--green); }
 .mk-teaser h3 { margin: 0; }

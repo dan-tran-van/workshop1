@@ -23,6 +23,8 @@ services:
       - TTS_MODEL=${TTS_MODEL:-kokoro}
       - TTS_VOICE=${TTS_VOICE:-af_heart}
       - OPENAI_EMBEDDING_MODEL=${OPENAI_EMBEDDING_MODEL:-text-embedding-3-small}
+      - EMBEDDING_API_KEY=${EMBEDDING_API_KEY:-}
+      - EMBEDDING_BASE_URL=${EMBEDDING_BASE_URL:-}
       - OPENAI_IMAGE_MODEL=${OPENAI_IMAGE_MODEL:-gpt-image-2.6}
       - PINECONE_API_KEY=${PINECONE_API_KEY:-}
       - PINECONE_INDEX_NAME=${PINECONE_INDEX_NAME:-}
@@ -83,7 +85,10 @@ services:
       - PYTHONDONTWRITEBYTECODE=1
       - DATABASE_URL=${DATABASE_URL:-sqlite:///./data.db}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - OPENAI_BASE_URL=${OPENAI_BASE_URL:-}
       - OPENAI_EMBEDDING_MODEL=${OPENAI_EMBEDDING_MODEL:-text-embedding-3-small}
+      - EMBEDDING_API_KEY=${EMBEDDING_API_KEY:-}
+      - EMBEDDING_BASE_URL=${EMBEDDING_BASE_URL:-}
       - OPENAI_IMAGE_MODEL=${OPENAI_IMAGE_MODEL:-gpt-image-2.6}
       - PINECONE_API_KEY=${PINECONE_API_KEY:-}
       - PINECONE_INDEX_NAME=${PINECONE_INDEX_NAME:-}
@@ -125,7 +130,9 @@ services:
     ports:
       - "5173:5173"
     environment:
-      - VITE_API_BASE_URL=http://localhost:8000
+      - VITE_API_BASE_URL=${VITE_API_BASE_URL:-http://localhost:8000}
+      # Demo-only one-click role sign-in, JSON array of {label,email,password}; empty = disabled.
+      - VITE_DEMO_QUICK_LOGIN=${VITE_DEMO_QUICK_LOGIN:-}
     volumes:
       # Bind mount frontend source for live hot-reloading
       - ./frontend:/app
@@ -134,6 +141,24 @@ services:
     depends_on:
       api:
         condition: service_healthy
+
+  # Public Cloudflare quick tunnels for demos (Run with: docker compose --profile tunnel up -d)
+  # Read the generated https://*.trycloudflare.com URLs from: docker compose logs tunnel-frontend tunnel-api
+  tunnel-frontend:
+    image: cloudflare/cloudflared:latest
+    container_name: workshop1-tunnel-frontend
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://frontend:5173
+    profiles:
+      - tunnel
+
+  tunnel-api:
+    image: cloudflare/cloudflared:latest
+    container_name: workshop1-tunnel-api
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://api:8000
+    profiles:
+      - tunnel
 
   # Local OpenAI-compatible TTS Service (Run with: docker compose --profile tts up)
   kokoro-tts:

@@ -14,7 +14,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from app.schemas import AnalysisResultPayload
 from app.services.chat import ChatLLMOutput
 from app.services.competitors import GapExplanationLLMOutput
-from app.services.llm import build_conversational_chain, build_structured_chain, get_chat_model, get_embeddings_model
+from app.services.llm import DEFAULT_OPENAI_BASE_URL, build_conversational_chain, build_structured_chain, get_chat_model, get_embeddings_model
 from app.services.vector_store import embed_texts
 
 
@@ -76,10 +76,15 @@ class StructuredChainTestCase(unittest.TestCase):
             get_chat_model()
             get_embeddings_model("embed-model")
 
-        self.assertEqual(chat.call_args.kwargs, {"model": "configured-model", "temperature": 0.2, "api_key": "test-only-key"})
+        self.assertEqual(chat.call_args.kwargs, {
+            "model": "configured-model",
+            "temperature": 0.2,
+            "api_key": "test-only-key",
+            "base_url": DEFAULT_OPENAI_BASE_URL,
+        })
         self.assertEqual(embeddings.call_args.kwargs["model"], "embed-model")
         self.assertFalse(embeddings.call_args.kwargs["check_embedding_ctx_length"])
-        self.assertNotIn("base_url", embeddings.call_args.kwargs)
+        self.assertEqual(embeddings.call_args.kwargs["base_url"], DEFAULT_OPENAI_BASE_URL)
 
     def test_model_factories_use_custom_base_url_when_configured(self) -> None:
         gateway = "https://gateway.example.test/v1"
@@ -102,7 +107,7 @@ class StructuredChainTestCase(unittest.TestCase):
         self.assertEqual(chat.call_args.kwargs["api_key"], "chat-key")
         self.assertEqual(chat.call_args.kwargs["base_url"], "https://gateway.example.test/v1")
         self.assertEqual(embeddings.call_args.kwargs["api_key"], "embed-key")
-        self.assertNotIn("base_url", embeddings.call_args.kwargs)
+        self.assertEqual(embeddings.call_args.kwargs["base_url"], DEFAULT_OPENAI_BASE_URL)
 
     def test_conversational_chain_includes_history_verbatim_in_json_mode(self) -> None:
         reply = json.dumps({"answer": "Focus on {wait_time} first.", "cited_review_ids": [4]})
