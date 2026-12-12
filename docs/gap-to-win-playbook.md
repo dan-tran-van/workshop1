@@ -123,7 +123,7 @@ flowchart TD
 ## Guardrails & Brand-First Philosophy
 
 - **Guest-First, Long-Term Focus**: Competitor gaps are used quietly as behind-the-scenes strategic context—public marketing copy stays warm, welcoming, and focused on hospitality and guest trust rather than attacking rivals.
-- **Tone & Custom Prompt Controls**: Owners can set `tone` (`hospitality` [default], `celebratory`, `storytelling`, `value_focused`, `playful`, `confident`) and an optional `custom_prompt` on both `POST /playbook` and `POST /playbook/media`. Custom prompts guide creative style/theme only and never override grounding or non-disparagement rules.
+- **Tone & Custom Prompt Controls**: Owners can set `tone` (`hospitality` [default], `celebratory`, `storytelling`, `value_focused`, `playful`, `confident`) and an optional `custom_prompt` on both `POST /playbook` and `POST /playbook/media`. Custom prompts guide creative style/theme only and never override grounding or non-disparagement rules. The custom prompt is sent to the model as the owner's creative brief (every marketing asset and `image_prompt` must reflect it), the rule-based fallback also applies tone-specific copy and the brief (rival names and attack phrases are stripped), the SVG quote card uses a tone palette, and the response echoes `tone` and `custom_prompt` so the dashboard can show what was applied and flag when the inputs have changed since the last generation.
 - **Citation & Non-Disparagement Verifier**: Every `cited_review_id` must come from the retrieved Pinecone pool, and competitor names are blocked from all marketing copy (`headline`, `body`, `overlay_text`).
 
 ---

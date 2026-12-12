@@ -79,6 +79,8 @@ export type Playbook = {
   generated_at: string;
   cached: boolean;
   model: string;
+  tone?: PlaybookTone | null;
+  custom_prompt?: string | null;
   rival_weaknesses: {
     aspect: string;
     competitor_id: number;

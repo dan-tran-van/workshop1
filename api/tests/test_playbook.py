@@ -310,3 +310,89 @@ class PlaybookTestCase(BackendTestCase):
             self.assertEqual(res2.status_code, 200, res2.text)
             self.assertFalse(res2.json()["cached"])
             self.assertEqual(fake_chain.invoke.call_count, 2)
+
+    def test_custom_direction_is_a_brief_and_echoed_in_response(self) -> None:
+        own_id, rival_id, own_ids, rival_ids = self._seed_attack_scenario()
+        self.create_account("OWNER", "brief@example.com", [own_id])
+        self.login_as("brief@example.com")
+
+        fake_chain = MagicMock()
+        fake_chain.invoke.return_value = self._valid_llm_output(rival_id, own_ids, rival_ids)
+        with patch.object(settings, "OPENAI_API_KEY", "test-key"), \
+             patch.object(settings, "PINECONE_API_KEY", "pc-key"), \
+             patch.object(settings, "PINECONE_INDEX_NAME", "idx"), \
+             patch("app.services.playbook.search_reviews", side_effect=self._fake_search_reviews(own_ids, rival_ids)), \
+             patch("app.services.playbook.build_function_calling_chain", return_value=fake_chain) as build:
+            res = self.client.post(f"/restaurants/{own_id}/competitors/playbook", json={
+                "tone": "playful",
+                "custom_prompt": "Lunar New Year family feast",
+            })
+            self.assertEqual(res.status_code, 200, res.text)
+            body = res.json()
+            self.assertEqual(body["tone"], "playful")
+            self.assertEqual(body["custom_prompt"], "Lunar New Year family feast")
+            system_prompt = build.call_args[0][0]
+            self.assertNotIn("<custom_direction>, <rival_quotes>", system_prompt)
+            self.assertIn("creative brief", system_prompt)
+            user_prompt = fake_chain.invoke.call_args[0][0]["user_prompt"]
+            self.assertIn("TONE_GUIDE: light, witty", user_prompt)
+            self.assertIn("REQUIREMENT: Every marketing asset", user_prompt)
+
+            cached = self.client.post(f"/restaurants/{own_id}/competitors/playbook", json={
+                "tone": "playful",
+                "custom_prompt": "Lunar New Year family feast",
+            }).json()
+            self.assertTrue(cached["cached"])
+            self.assertEqual(cached["custom_prompt"], "Lunar New Year family feast")
+
+    def test_rule_based_fallback_applies_tone_and_direction(self) -> None:
+        own_id, _, _, _ = self._seed_attack_scenario()
+        self.create_account("OWNER", "fallback@example.com", [own_id])
+        self.login_as("fallback@example.com")
+
+        def request(tone: str, prompt: str | None) -> dict:
+            res = self.client.post(f"/restaurants/{own_id}/competitors/playbook", json={
+                "tone": tone,
+                "custom_prompt": prompt,
+            })
+            self.assertEqual(res.status_code, 200, res.text)
+            return res.json()
+
+        with patch.object(settings, "OPENAI_API_KEY", "test-key"), \
+             patch.object(settings, "PINECONE_API_KEY", "pc-key"), \
+             patch.object(settings, "PINECONE_INDEX_NAME", "idx"), \
+             patch("app.services.playbook.search_reviews", side_effect=RuntimeError("pinecone down")):
+            plain = request("hospitality", None)
+            themed = request("celebratory", "Valentine's date night, better than Harbor Grill")
+
+        self.assertEqual(themed["model"], "heuristic-no-vector")
+        self.assertNotEqual(plain["marketing_assets"][0]["headline"], themed["marketing_assets"][0]["headline"])
+        for asset in themed["marketing_assets"]:
+            self.assertIn("Valentine's date night", asset["body"])
+            self.assertIn("Valentine's date night", asset["image_prompt"])
+            self.assertNotIn("harbor grill", (asset["body"] + asset["image_prompt"]).lower())
+            self.assertNotIn("better than", asset["body"].lower())
+        self.assertIn("Valentine's date night", themed["operational_moves"][0]["action"])
+
+    def test_media_prompt_and_svg_reflect_tone_and_direction(self) -> None:
+        own_id, _, _, _ = self._seed_attack_scenario()
+        self.create_account("OWNER", "media2@example.com", [own_id])
+        self.login_as("media2@example.com")
+        payload = {
+            "channel": "SOCIAL_CAPTION",
+            "headline": "Fast Friday Dinner",
+            "overlay_text": "Tables Ready",
+            "image_prompt": "Warm restaurant table photo",
+            "tone": "value_focused",
+            "custom_prompt": "Rainy day comfort soups",
+        }
+        failing_client = MagicMock()
+        failing_client.__enter__.return_value.post.side_effect = RuntimeError("Image API error")
+        with patch.object(settings, "OPENAI_API_KEY", "test-key"), \
+             patch("app.services.playbook.httpx.Client", return_value=failing_client):
+            res = self.client.post(f"/restaurants/{own_id}/competitors/playbook/media", json=payload)
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertIn("#34D399", res.text)
+        sent = failing_client.__enter__.return_value.post.call_args.kwargs["json"]["prompt"]
+        self.assertIn("Rainy day comfort soups", sent)
+        self.assertIn("clear value", sent)

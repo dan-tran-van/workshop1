@@ -6,5 +6,7 @@ export default defineConfig({
   server: {
     host: "0.0.0.0",
     port: 5173,
+    // Allow Cloudflare quick-tunnel hostnames (docker compose --profile tunnel up).
+    allowedHosts: [".trycloudflare.com"],
   },
 });

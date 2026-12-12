@@ -20,6 +20,13 @@ const CHANNEL_LABELS: Record<PlaybookChannel, string> = {
   MENU_CALLOUT: "Menu callout",
 };
 
+const DIRECTION_IDEAS = [
+  "Friday date night for couples",
+  "Family weekend lunch",
+  "Rainy day comfort food",
+  "After-work happy hour",
+];
+
 function label(value: string) {
   const text = value.replace(/_/g, " ");
   return text.charAt(0).toUpperCase() + text.slice(1);
@@ -34,6 +41,7 @@ export function GapToWinPlaybook({ restaurantId, request, requestBlob }: {
   const [windowDays, setWindowDays] = useState(60);
   const [customPrompt, setCustomPrompt] = useState("");
   const [playbook, setPlaybook] = useState<Playbook | null>(null);
+  const [applied, setApplied] = useState<{ tone: PlaybookTone; windowDays: number; customPrompt: string } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [images, setImages] = useState<Record<number, string>>({});
@@ -50,13 +58,20 @@ export function GapToWinPlaybook({ restaurantId, request, requestBlob }: {
   useEffect(() => {
     revokeImages();
     setPlaybook(null);
+    setApplied(null);
     setImages({});
     setError("");
     setImageError("");
   }, [restaurantId]);
   useEffect(() => revokeImages, []);
 
+  const trimmedPrompt = customPrompt.trim();
+  const stale = playbook !== null && applied !== null && (
+    applied.tone !== tone || applied.windowDays !== windowDays || applied.customPrompt !== trimmedPrompt
+  );
+
   async function generate(forceRefresh: boolean) {
+    const requested = { tone, windowDays, customPrompt: trimmedPrompt };
     setLoading(true);
     setError("");
     setImageError("");
@@ -67,14 +82,16 @@ export function GapToWinPlaybook({ restaurantId, request, requestBlob }: {
           window_days: windowDays,
           force_refresh: forceRefresh,
           tone,
-          custom_prompt: customPrompt.trim() || null,
+          custom_prompt: trimmedPrompt || null,
         }),
       });
       revokeImages();
       setImages({});
       setPlaybook(result);
+      setApplied(requested);
     } catch (failure) {
       setPlaybook(null);
+      setApplied(null);
       setError(failure instanceof Error ? failure.message : "Unable to generate the playbook.");
     } finally {
       setLoading(false);
@@ -97,7 +114,7 @@ export function GapToWinPlaybook({ restaurantId, request, requestBlob }: {
           image_prompt: asset.image_prompt.slice(0, 1000),
           aspect_ratio: aspectRatio,
           tone,
-          custom_prompt: customPrompt.trim().slice(0, 300) || null,
+          custom_prompt: trimmedPrompt.slice(0, 300) || null,
         }),
       });
       const url = URL.createObjectURL(blob);
@@ -123,7 +140,7 @@ export function GapToWinPlaybook({ restaurantId, request, requestBlob }: {
         </div>
       </div>
 
-      <div className="playbook-controls">
+      <form className="playbook-controls" onSubmit={(event) => { event.preventDefault(); if (!loading) void generate(false); }}>
         <label className="comparison-picker">
           <span className="comparison-picker-label">Tone</span>
           <select className="comparison-select" aria-label="Playbook tone" value={tone} onChange={(event) => setTone(event.target.value as PlaybookTone)}>
@@ -140,13 +157,25 @@ export function GapToWinPlaybook({ restaurantId, request, requestBlob }: {
           <span className="comparison-picker-label">Creative direction (optional)</span>
           <input className="comparison-select" aria-label="Custom prompt" maxLength={300} value={customPrompt} onChange={(event) => setCustomPrompt(event.target.value)} placeholder="e.g. Friday night, family dinner theme" />
         </label>
-        <button type="button" className="button button-primary" disabled={loading} onClick={() => void generate(false)}>
-          {loading ? <LoaderCircle size={15} className="spin" /> : <Sparkles size={15} />} Generate Playbook
+        <button type="submit" className="button button-primary" disabled={loading}>
+          {loading ? <LoaderCircle size={15} className="spin" /> : <Sparkles size={15} />} {stale ? "Apply changes" : "Generate Playbook"}
         </button>
-        {playbook && (
+        {playbook && !stale && (
           <button type="button" className="button button-secondary" disabled={loading} onClick={() => void generate(true)}>Regenerate</button>
         )}
+      </form>
+      <div className="playbook-ideas" aria-label="Creative direction ideas">
+        <span className="muted">Ideas:</span>
+        {DIRECTION_IDEAS.map((idea) => (
+          <button key={idea} type="button" className={`playbook-idea${trimmedPrompt === idea ? " active" : ""}`} onClick={() => setCustomPrompt(idea)}>{idea}</button>
+        ))}
+        <span className="muted playbook-hint">Shapes the marketing copy, operational moves and generated visuals.</span>
       </div>
+      {stale && (
+        <div className="playbook-stale" role="status" data-testid="playbook-stale">
+          <Info size={14} /><span>Tone, window or creative direction changed. Apply changes to update the playbook; visuals already use the new direction.</span>
+        </div>
+      )}
 
       {error && <div className="error-banner market-banner"><CircleHelp size={16} /><span>{error}</span></div>}
       {loading && <div className="loading-state"><LoaderCircle size={16} className="spin" /><span>Building the playbook from guest reviews...</span></div>}
@@ -156,6 +185,10 @@ export function GapToWinPlaybook({ restaurantId, request, requestBlob }: {
           <p className="muted gap-model">
             {playbook.cached ? "Cached result · " : ""}
             Source: {playbook.model.startsWith("heuristic") ? "rule-based summary of collected reviews" : `AI (${playbook.model}) grounded in the quoted reviews`}
+          </p>
+          <p className="playbook-applied" data-testid="playbook-applied">
+            <span className="market-source">Tone: {TONES.find((item) => item.value === (playbook.tone ?? applied?.tone))?.label ?? "Hospitality"}</span>
+            <span className="market-source">Direction: {(playbook.custom_prompt ?? applied?.customPrompt) ? `“${playbook.custom_prompt ?? applied?.customPrompt}”` : "none"}</span>
           </p>
 
           <h3 className="playbook-heading"><Target size={14} /> Rival weaknesses</h3>
