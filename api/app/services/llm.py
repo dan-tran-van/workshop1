@@ -84,6 +84,26 @@ def build_structured_chain(
     return prompt | chat_model | PydanticOutputParser(pydantic_object=schema)
 
 
+def build_function_calling_chain(
+    system_prompt: str,
+    schema: Type[SchemaT],
+    model: Optional[str] = None,
+    temperature: float = 0.2,
+) -> Runnable:
+    """Return `prompt | model.with_structured_output(schema, method="function_calling")`.
+
+    Unlike JSON mode, the schema is sent to the model as a tool, so every required field must be
+    filled in. Invoke with {"user_prompt": ...}; the result is a `schema` instance, or None if the
+    model returned no parseable tool call (callers treat None as a failure).
+    """
+    prompt = ChatPromptTemplate.from_messages([
+        SystemMessage(content=system_prompt),
+        ("human", "{user_prompt}"),
+    ])
+    chat_model = get_chat_model(model, temperature)
+    return prompt | chat_model.with_structured_output(schema, method="function_calling")
+
+
 def build_conversational_chain(
     system_prompt: str,
     schema: Type[SchemaT],

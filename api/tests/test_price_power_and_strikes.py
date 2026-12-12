@@ -108,7 +108,7 @@ class PricePowerAndStrikeAlertsTestCase(BackendTestCase):
             res = self.client.get(f"/restaurants/{own['id']}/competitors/price-power")
             self.assertEqual(res.status_code, 200, res.text)
             body = res.json()
-            self.assertEqual(body["model"], "gpt-4o-mini")
+            self.assertEqual(body["model"], settings.OPENAI_MODEL)
             self.assertEqual(body["items"][0]["category"], "SAFE_PRICE_RAISE")
 
         # Bad cited ID triggers retry + heuristic-fallback.
