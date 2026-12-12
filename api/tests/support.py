@@ -149,9 +149,16 @@ class RecordingChatModel(BaseChatModel):
 class BackendTestCase(unittest.TestCase):
     """Every test owns a temporary SQLite file and request-scoped DB sessions."""
 
+    # Feature-gating is covered by test_feature_gating.py. Every other suite exercises features, so
+    # restaurants behave as this plan by default; set to None to use real subscription rows.
+    fixture_plan: str | None = "BUSINESS"
+
     def setUp(self) -> None:
         self.resources = ExitStack()
         self.addCleanup(self.resources.close)
+        if self.fixture_plan is not None:
+            fixed_plan = self.fixture_plan
+            self.resources.enter_context(patch.object(Restaurant, "plan", property(lambda _self: fixed_plan)))
         folder = self.resources.enter_context(TemporaryDirectory(prefix="restaurant-tests-"))
         self.database_path = Path(folder) / "test.sqlite"
         self.engine = create_engine(f"sqlite:///{self.database_path.as_posix()}", connect_args={"check_same_thread": False})

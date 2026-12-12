@@ -5,8 +5,9 @@ from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import CompetitorStrikeAlert, Restaurant, User
+from app.models import CompetitorSelection, CompetitorStrikeAlert, Restaurant, User
 from app.routers.auth import ensure_restaurant_access, require_roles
+from app.routers.gating import ensure_competitor_capacity, metered, require_feature
 from app.schemas import (
     CompetitiveSetResponse,
     CompetitorCandidate,
@@ -19,6 +20,7 @@ from app.schemas import (
     StrikeAlertResponse,
     StrikeAlertStatusRequest,
 )
+from app.services.entitlements import Entitlement
 from app.services.competitors import (
     InsufficientDataError,
     add_competitor,
@@ -52,6 +54,7 @@ def get_competitive_set(
     restaurant_id: int,
     db: Session = Depends(get_db),
     user: User = Depends(view_roles),
+    _gate: Entitlement = Depends(require_feature("competitor_set")),
 ) -> dict:
     restaurant = _restaurant_for(db, restaurant_id, user)
     return build_competitive_set(db, restaurant, can_edit=user.role == "OWNER")
@@ -64,6 +67,7 @@ def get_manual_candidates(
     limit: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_db),
     user: User = Depends(view_roles),
+    _gate: Entitlement = Depends(require_feature("competitor_set")),
 ) -> List[dict]:
     restaurant = _restaurant_for(db, restaurant_id, user)
     return list_manual_candidates(db, restaurant, q.strip() if q else None, limit)
@@ -75,11 +79,23 @@ def select_competitor(
     competitor_id: int,
     db: Session = Depends(get_db),
     user: User = Depends(edit_roles),
+    gate: Entitlement = Depends(require_feature("competitor_set")),
 ) -> dict:
     restaurant = _restaurant_for(db, restaurant_id, user)
     competitor = db.query(Restaurant).filter(Restaurant.id == competitor_id).first()
     if competitor is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Competitor restaurant not found")
+    already_counted = (
+        db.query(CompetitorSelection.id)
+        .filter(
+            CompetitorSelection.restaurant_id == restaurant.id,
+            CompetitorSelection.competitor_id == competitor.id,
+            CompetitorSelection.status.in_(("PINNED", "MANUAL")),
+        )
+        .first()
+    )
+    if already_counted is None:
+        ensure_competitor_capacity(db, gate)
     try:
         add_competitor(db, restaurant, competitor, user.id)
     except ValueError as error:
@@ -93,6 +109,7 @@ def deselect_competitor(
     competitor_id: int,
     db: Session = Depends(get_db),
     user: User = Depends(edit_roles),
+    _gate: Entitlement = Depends(require_feature("competitor_set")),
 ) -> dict:
     restaurant = _restaurant_for(db, restaurant_id, user)
     remove_competitor(db, restaurant, competitor_id)
@@ -104,6 +121,7 @@ def get_gap_table(
     restaurant_id: int,
     db: Session = Depends(get_db),
     user: User = Depends(view_roles),
+    _gate: Entitlement = Depends(require_feature("competitor_gap")),
 ) -> dict:
     restaurant = _restaurant_for(db, restaurant_id, user)
     return build_gap_table(db, restaurant)
@@ -115,14 +133,16 @@ def explain_gap_for_criterion(
     aspect: str,
     db: Session = Depends(get_db),
     user: User = Depends(view_roles),
+    gate: Entitlement = Depends(require_feature("gap_explain")),
 ) -> dict:
     restaurant = _restaurant_for(db, restaurant_id, user)
-    try:
-        return explain_gap(db, restaurant, aspect)
-    except KeyError as error:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown criterion '{aspect}'") from error
-    except InsufficientDataError as error:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)) from error
+    with metered(db, gate, "gap_explanations"):
+        try:
+            return explain_gap(db, restaurant, aspect)
+        except KeyError as error:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown criterion '{aspect}'") from error
+        except InsufficientDataError as error:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)) from error
 
 
 @router.post("/playbook", response_model=PlaybookResponse)
@@ -131,21 +151,26 @@ def create_competitor_playbook(
     payload: PlaybookRequest = PlaybookRequest(),
     db: Session = Depends(get_db),
     user: User = Depends(view_roles),
+    gate: Entitlement = Depends(require_feature("competitor_playbook")),
 ) -> dict:
     restaurant = _restaurant_for(db, restaurant_id, user)
-    try:
-        return generate_playbook(
-            db,
-            restaurant,
-            window_days=payload.window_days,
-            force_refresh=payload.force_refresh,
-            tone=payload.tone,
-            custom_prompt=payload.custom_prompt,
-        )
-    except PlaybookConfigurationError as error:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)) from error
-    except InsufficientDataError as error:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)) from error
+    # Only uncached generations (cold cache or force_refresh) consume quota; cached reads are refunded.
+    with metered(db, gate, "playbook_refreshes") as slot:
+        try:
+            result = generate_playbook(
+                db,
+                restaurant,
+                window_days=payload.window_days,
+                force_refresh=payload.force_refresh,
+                tone=payload.tone,
+                custom_prompt=payload.custom_prompt,
+            )
+        except PlaybookConfigurationError as error:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)) from error
+        except InsufficientDataError as error:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)) from error
+        slot.refund = bool(result.get("cached"))
+        return result
 
 
 @router.post("/playbook/media")
@@ -154,21 +179,24 @@ def create_playbook_media(
     payload: PlaybookMediaRequest,
     db: Session = Depends(get_db),
     user: User = Depends(view_roles),
+    gate: Entitlement = Depends(require_feature("playbook_media")),
 ) -> Response:
     restaurant = _restaurant_for(db, restaurant_id, user)
-    try:
-        media_bytes, content_type = generate_playbook_media(
-            restaurant=restaurant,
-            headline=payload.headline,
-            overlay_text=payload.overlay_text,
-            image_prompt=payload.image_prompt,
-            quote_text=payload.quote_text,
-            aspect_ratio=payload.aspect_ratio,
-            tone=payload.tone,
-            custom_prompt=payload.custom_prompt,
-        )
-    except PlaybookConfigurationError as error:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)) from error
+    # Every request counts (the in-memory image cache is not observable from the router).
+    with metered(db, gate, "playbook_media"):
+        try:
+            media_bytes, content_type = generate_playbook_media(
+                restaurant=restaurant,
+                headline=payload.headline,
+                overlay_text=payload.overlay_text,
+                image_prompt=payload.image_prompt,
+                quote_text=payload.quote_text,
+                aspect_ratio=payload.aspect_ratio,
+                tone=payload.tone,
+                custom_prompt=payload.custom_prompt,
+            )
+        except PlaybookConfigurationError as error:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)) from error
     headers = {"X-Content-Type-Options": "nosniff"}
     if content_type == "image/svg+xml":
         headers["Content-Security-Policy"] = "sandbox"
@@ -181,6 +209,7 @@ def get_price_power_radar(
     window_days: int = Query(90, ge=7, le=365),
     db: Session = Depends(get_db),
     user: User = Depends(view_roles),
+    _gate: Entitlement = Depends(require_feature("price_power")),
 ) -> dict:
     restaurant = _restaurant_for(db, restaurant_id, user)
     try:
@@ -197,6 +226,7 @@ def list_strike_alerts(
     status_filter: Optional[str] = Query(None, alias="status"),
     db: Session = Depends(get_db),
     user: User = Depends(view_roles),
+    _gate: Entitlement = Depends(require_feature("strike_alerts")),
 ) -> List[dict]:
     restaurant = _restaurant_for(db, restaurant_id, user)
     query = db.query(CompetitorStrikeAlert).filter(CompetitorStrikeAlert.restaurant_id == restaurant.id)
@@ -234,6 +264,7 @@ def update_strike_alert_status(
     payload: StrikeAlertStatusRequest,
     db: Session = Depends(get_db),
     user: User = Depends(view_roles),
+    _gate: Entitlement = Depends(require_feature("strike_alerts")),
 ) -> dict:
     restaurant = _restaurant_for(db, restaurant_id, user)
     alert = (

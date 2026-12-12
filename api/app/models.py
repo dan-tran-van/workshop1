@@ -1,4 +1,6 @@
 
+from datetime import datetime, timezone
+
 from sqlalchemy import Column, Integer, String, Float, Text, Boolean, DateTime, ForeignKey, JSON, Table, UniqueConstraint
 
 from sqlalchemy.orm import relationship
@@ -31,6 +33,15 @@ class Restaurant(Base):
     reviews = relationship("Review", back_populates="restaurant", cascade="all, delete-orphan", order_by="desc(Review.published_at)")
     analyses = relationship("Analysis", back_populates="restaurant", cascade="all, delete-orphan", order_by="desc(Analysis.created_at)")
     owners = relationship("User", secondary=user_restaurants, back_populates="restaurants")
+    subscription = relationship("RestaurantSubscription", back_populates="restaurant", uselist=False, cascade="all, delete-orphan")
+
+    @property
+    def plan(self) -> str:
+        """Effective plan: FREE when there is no subscription row or it has expired."""
+        sub = self.subscription
+        if sub is None or sub.is_expired():
+            return "FREE"
+        return sub.plan
 
 
 class User(Base):
@@ -183,3 +194,35 @@ class CompetitorStrikeAlert(Base):
 
     restaurant = relationship("Restaurant", foreign_keys=[restaurant_id])
     competitor = relationship("Restaurant", foreign_keys=[competitor_id])
+
+
+class RestaurantSubscription(Base):
+    """Plan assigned to one restaurant (no payment provider: admins set it). No row means FREE."""
+    __tablename__ = "restaurant_subscriptions"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
+    plan = Column(String(20), nullable=False, default="FREE")  # FREE, PRO, BUSINESS
+    expires_at = Column(DateTime(timezone=True), nullable=True)  # null = never expires
+    updated_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    restaurant = relationship("Restaurant", back_populates="subscription")
+
+    def is_expired(self, now: datetime | None = None) -> bool:
+        if self.expires_at is None:
+            return False
+        expires = self.expires_at if self.expires_at.tzinfo else self.expires_at.replace(tzinfo=timezone.utc)
+        return expires <= (now or datetime.now(timezone.utc))
+
+
+class UsageRecord(Base):
+    """Monthly metered usage of a paid-cost feature for one restaurant (period is YYYY-MM, UTC)."""
+    __tablename__ = "usage_records"
+    __table_args__ = (UniqueConstraint("restaurant_id", "metric", "period", name="uq_usage_restaurant_metric_period"),)
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False, index=True)
+    metric = Column(String(50), nullable=False)
+    period = Column(String(7), nullable=False)
+    count = Column(Integer, nullable=False, default=0)

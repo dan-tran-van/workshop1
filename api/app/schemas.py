@@ -201,6 +201,7 @@ class RestaurantResponse(RestaurantBase):
     last_synced_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
     review_count: Optional[int] = 0
+    plan: str = "FREE"
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -521,3 +522,85 @@ class StrikeAlertResponse(BaseModel):
 
 class StrikeAlertStatusRequest(BaseModel):
     status: Literal["UNREAD", "ACTIONED", "DISMISSED"]
+
+
+# --------------------------------------------------------
+# Plans, entitlements and usage
+# --------------------------------------------------------
+PlanName = Literal["FREE", "PRO", "BUSINESS"]
+
+
+class SubscriptionUpdate(BaseModel):
+    plan: PlanName
+    expires_at: Optional[datetime] = None
+
+
+class SubscriptionResponse(BaseModel):
+    restaurant_id: int
+    plan: PlanName
+    stored_plan: PlanName
+    expires_at: Optional[datetime] = None
+    expired: bool = False
+
+
+class FeatureEntitlement(BaseModel):
+    feature: str
+    enabled: bool
+    required_plan: PlanName
+
+
+class QuotaStatus(BaseModel):
+    metric: str
+    feature: str
+    limit: Optional[int] = None  # None = unlimited; 0 = not available on this plan
+    used: int
+    remaining: Optional[int] = None
+    resets_at: datetime
+
+
+class QuotaLimit(BaseModel):
+    metric: str
+    feature: str
+    limit: Optional[int] = None  # None = unlimited; 0 = not available on this plan
+
+
+class CompetitorCapacity(BaseModel):
+    limit: Optional[int] = None  # None = unlimited
+    used: int
+
+
+class RoadmapFeature(BaseModel):
+    feature: str
+    title: str
+    description: str
+    planned_plan: PlanName
+    status: Literal["planned"] = "planned"
+
+
+class EntitlementsResponse(BaseModel):
+    restaurant_id: int
+    plan: PlanName
+    price_usd_per_month: int = 0
+    expires_at: Optional[datetime] = None
+    features: List[FeatureEntitlement]
+    quotas: List[QuotaStatus]
+    competitors: CompetitorCapacity
+    roadmap: List[RoadmapFeature] = Field(default_factory=list)
+
+
+class PlanFeature(BaseModel):
+    feature: str
+    included: bool
+
+
+class PlanInfo(BaseModel):
+    plan: PlanName
+    price_usd_per_month: int
+    features: List[PlanFeature]
+    quotas: List[QuotaLimit]
+    competitor_limit: Optional[int] = None  # None = unlimited
+
+
+class PlansResponse(BaseModel):
+    plans: List[PlanInfo]
+    roadmap: List[RoadmapFeature]

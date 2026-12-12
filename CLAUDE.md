@@ -27,7 +27,7 @@ cd api && pip install -r requirements.txt
 ## Architecture & Codebase
 
 - **Backend (`api/`)**: FastAPI + SQLAlchemy 2.0 + SQLite (`data.db`).
-  - `app/models.py`: SQLAlchemy models (`User`, `Restaurant`, `Review`, `Analysis`, `CompetitorSelection`, `CompetitorPlaybook`, `CompetitorStrikeAlert`, `SyncTarget`, `SyncRun`, `Notification`).
+  - `app/models.py`: SQLAlchemy models (`User`, `Restaurant`, `Review`, `Analysis`, `CompetitorSelection`, `CompetitorPlaybook`, `CompetitorStrikeAlert`, `SyncTarget`, `SyncRun`, `Notification`, `RestaurantSubscription`, `UsageRecord`).
   - `app/schemas.py`: Pydantic v2 schemas.
   - `app/services/llm.py`: LangChain layer, the only module that builds chat/embedding models (`ChatOpenAI`, `OpenAIEmbeddings`) and the structured-output chain. Services never import the `openai` SDK directly. Diagram: `docs/langchain-migration.md`.
   - `app/services/analysis.py`: LLM (LangChain) review sentiment & aspect breakdown analysis with caching and heuristic fallback.
@@ -37,7 +37,8 @@ cd api && pip install -r requirements.txt
   - `app/services/competitors.py` and `app/routers/competitors.py`: market comparison (US-01 competitive set with `CompetitorSelection` pin/dismiss/manual choices, US-02 criteria gap and review-grounded explanation). Scope limits and roadmap: `docs/market-comparison.md`.
   - `app/services/playbook.py`: Gap-to-Win Playbook (LangGraph Dual-RAG, `tone`/`custom_prompt`, `CompetitorPlaybook` cache) and `gpt-image-2.6` social visual generator. Docs: `docs/gap-to-win-playbook.md`.
   - `app/services/price_power.py`: Menu Price-Power Radar (`SAFE_PRICE_RAISE`, `VALUE_LEAK`, `COUNTER_SPECIAL`). Docs: `docs/price-power-and-strike-alerts.md`.
-  - `app/routers/`: Modular route handlers (`auth.py`, `restaurants.py`, `reviews.py`, `competitors.py`, `sync.py`, `notifications.py`).
+  - `app/services/entitlements.py` and `app/routers/gating.py` / `subscriptions.py`: per-restaurant plans (`FREE`/`PRO`/`BUSINESS`, `RestaurantSubscription`), `require_feature(...)` gates, monthly `UsageRecord` quotas via `metered(...)`. Admin assigns plans; no payments. Docs: `docs/feature-gating.md`.
+  - `app/routers/`: Modular route handlers (`auth.py`, `restaurants.py`, `reviews.py`, `competitors.py`, `sync.py`, `notifications.py`, `subscriptions.py`).
   - `seed.py`: Realistic seed data generator.
 - **Frontend (`frontend/`)**: React + TypeScript dashboard with role-based login and navigation.
 

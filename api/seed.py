@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sqlalchemy.orm import Session
 
 from app.database import SessionLocal, engine, Base
-from app.models import Restaurant, Review, SyncTarget
+from app.models import Restaurant, RestaurantSubscription, Review, SyncTarget
 from app.services.analysis import get_or_run_restaurant_analysis
 
 
@@ -95,6 +95,12 @@ def load_dump(db: Session, data_file: str, source_id_to_restaurant: Dict[str, Re
         source_id_to_restaurant[r_data["source_id"]] = restaurant
 
     print(f"Restaurants processed: {len(restaurants_data)} ({restaurants_upserted} new)")
+
+    # Demo plans so every tier is visible: first restaurant BUSINESS, second PRO, the rest FREE.
+    # Existing subscriptions (set by an admin) are never overwritten.
+    for restaurant, demo_plan in zip(source_id_to_restaurant.values(), ("BUSINESS", "PRO")):
+        if db.query(RestaurantSubscription.id).filter_by(restaurant_id=restaurant.id).first() is None:
+            db.add(RestaurantSubscription(restaurant_id=restaurant.id, plan=demo_plan))
 
     print(f"Upserting {len(reviews_data)} reviews...")
     reviews_upserted = 0
