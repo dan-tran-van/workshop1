@@ -1,0 +1,697 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Restaurant Review Insights — Hackathon AI Assistant &amp; RAG</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  box-sizing: border-box;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  --bg: #EEF0F5;
+  --surface: #FFFFFF;
+  --ink: #17172B;
+  --muted: #565A70;
+  --indigo: #3B3485;
+  --indigo-soft: #E7E5F8;
+  --green: #0A6B50;
+  --green-soft: #DCF0E8;
+  --amber: #C98300;
+  --amber-soft: #FBEFD2;
+  --coral: #B93A2E;
+  --coral-soft: #F9E1DD;
+  --line: #D6D9E4;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12131A;
+    --surface: #1C1E2A;
+    --ink: #ECEDF6;
+    --muted: #A3A7BC;
+    --indigo: #A29BF2;
+    --indigo-soft: #2A2761;
+    --green: #5FD3A8;
+    --green-soft: #0F3A30;
+    --amber: #F2B84B;
+    --amber-soft: #3E2F0E;
+    --coral: #F28B7E;
+    --coral-soft: #471D18;
+    --line: #34374B;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12131A;
+  --surface: #1C1E2A;
+  --ink: #ECEDF6;
+  --muted: #A3A7BC;
+  --indigo: #A29BF2;
+  --indigo-soft: #2A2761;
+  --green: #5FD3A8;
+  --green-soft: #0F3A30;
+  --amber: #F2B84B;
+  --amber-soft: #3E2F0E;
+  --coral: #F28B7E;
+  --coral-soft: #471D18;
+  --line: #34374B;
+  color-scheme: dark;
+}
+html { scroll-padding-top: env(safe-area-inset-top, 0px); }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: "Figtree", "Segoe UI", system-ui, -apple-system, sans-serif;
+  display: flex; flex-direction: column;
+  overflow: hidden;
+}
+h1, h2, h3 { font-family: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif; margin: 0; letter-spacing: -0.02em; }
+code, .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.88em; }
+button { font: inherit; color: inherit; }
+
+#viewport { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+#frame { position: relative; }
+#stage { width: 1280px; height: 720px; position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.slide {
+  position: absolute; inset: 0; box-sizing: border-box;
+  padding: 48px 68px 44px;
+  background: var(--surface);
+  border-radius: 20px;
+  display: none; flex-direction: column;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.slide.active { display: flex; }
+.slide h2 { font-size: 42px; line-height: 1.08; font-weight: 800; max-width: 1020px; }
+.slide .lede { font-size: 20px; line-height: 1.42; color: var(--muted); margin: 10px 0 0; max-width: 960px; }
+.body { flex: 1; display: flex; gap: 32px; margin-top: 24px; min-height: 0; }
+.tag { display: inline-block; font-size: 15px; font-weight: 700; color: var(--indigo); background: var(--indigo-soft); padding: 5px 14px; border-radius: 999px; margin-bottom: 12px; align-self: flex-start; letter-spacing: 0.01em; }
+
+/* nav bar */
+#bar { display: flex; align-items: center; gap: 12px; padding: 10px 20px; flex: none; }
+#bar .brand { font-family: "Bricolage Grotesque", sans-serif; font-weight: 700; font-size: 15px; color: var(--muted); margin-right: auto; }
+#dots { display: flex; gap: 6px; }
+#dots button { width: 10px; height: 10px; border-radius: 50%; border: 0; padding: 0; background: var(--line); cursor: pointer; transition: width 0.15s ease; }
+#dots button[aria-current="true"] { background: var(--indigo); width: 26px; border-radius: 6px; }
+.nav { border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 6px 14px; cursor: pointer; font-weight: 600; font-size: 14px; }
+.nav:hover { border-color: var(--indigo); }
+:focus-visible { outline: 3px solid var(--indigo); outline-offset: 2px; }
+#count { font-size: 14px; color: var(--muted); min-width: 52px; text-align: center; font-variant-numeric: tabular-nums; }
+
+/* slide 1 */
+.s1 { flex-direction: row; gap: 48px; align-items: center; }
+.s1.active { display: flex; }
+.s1 .left { flex: 1.08; }
+.s1 h1 { font-size: 70px; line-height: 1.0; font-weight: 800; }
+.s1 .sub { font-size: 23px; line-height: 1.4; color: var(--muted); margin-top: 20px; max-width: 540px; }
+.s1 .meta { margin-top: 28px; font-size: 16px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 8px; }
+.s1 .right { flex: 0.92; display: flex; flex-direction: column; gap: 12px; }
+.rv { background: var(--bg); border-radius: 14px; padding: 13px 16px; font-size: 17px; line-height: 1.35; }
+.rv .st { color: var(--amber); letter-spacing: 2px; }
+.rv.indent1 { margin-left: 28px; }
+.rv.indent2 { margin-left: 12px; }
+.arrowdown { text-align: center; color: var(--indigo); font-size: 26px; line-height: 1; font-weight: 700; }
+.fixcard { background: var(--indigo); color: #fff; border-radius: 16px; padding: 18px 22px; font-size: 18px; line-height: 1.4; }
+.fixcard b { font-family: "Bricolage Grotesque", sans-serif; font-size: 22px; display: block; margin-bottom: 4px; }
+:root[data-theme="dark"] .fixcard { color: #14122E; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .fixcard { color: #14122E; } }
+
+/* generic cards & grids */
+.card { background: var(--bg); border-radius: 16px; padding: 18px 20px; display: flex; flex-direction: column; }
+.card h3 { font-size: 21px; font-weight: 700; margin-bottom: 6px; }
+.card p, .card li { font-size: 16.5px; line-height: 1.42; color: var(--muted); margin: 0; }
+.card ul { margin: 4px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; }
+.card.ind { background: var(--indigo-soft); } .card.grn { background: var(--green-soft); }
+.card.amb { background: var(--amber-soft); } .card.cor { background: var(--coral-soft); }
+.card.ind h3 { color: var(--indigo); } .card.grn h3 { color: var(--green); }
+.card.amb h3 { color: var(--amber); } .card.cor h3 { color: var(--coral); }
+.card.ind p, .card.grn p, .card.amb p, .card.cor p,
+.card.ind li, .card.grn li, .card.amb li, .card.cor li { color: var(--ink); opacity: 0.88; }
+
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; flex: 1; }
+.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; flex: 1; }
+.grid3x2 { display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: 1fr 1fr; gap: 16px; flex: 1; }
+.grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+
+.pill { display: inline-block; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; font-size: 14px; font-weight: 600; color: var(--ink); }
+.pill.ind { background: var(--indigo-soft); border-color: transparent; color: var(--indigo); }
+.pill.grn { background: var(--green-soft); border-color: transparent; color: var(--green); }
+.pill.amb { background: var(--amber-soft); border-color: transparent; color: var(--amber); }
+
+/* pipes & flows */
+.pipe { display: flex; align-items: stretch; gap: 8px; }
+.pipe .box { flex: 1; background: var(--green-soft); border-radius: 12px; padding: 12px 14px; font-size: 16px; font-weight: 700; color: var(--green); line-height: 1.25; }
+.pipe .box span { display: block; font-weight: 500; color: var(--ink); opacity: 0.82; font-size: 14px; margin-top: 4px; line-height: 1.3; }
+.pipe .box.ind { background: var(--indigo-soft); color: var(--indigo); }
+.pipe .box.amb { background: var(--amber-soft); color: var(--amber); }
+.pipe .box.cor { background: var(--coral-soft); color: var(--coral); }
+.pipe .box.neu { background: var(--bg); color: var(--ink); }
+.pipe .ar { align-self: center; color: var(--muted); font-size: 20px; font-weight: 700; flex: none; }
+
+/* architecture layers */
+.arch { display: flex; flex-direction: column; gap: 12px; flex: 1; }
+.layer { display: flex; align-items: stretch; gap: 14px; background: var(--bg); border-radius: 14px; padding: 12px 16px; }
+.layer-lbl { width: 170px; flex: none; display: flex; flex-direction: column; justify-content: center; border-right: 2px solid var(--line); padding-right: 12px; }
+.layer-lbl b { font-family: "Bricolage Grotesque", sans-serif; font-size: 17px; color: var(--indigo); }
+.layer-lbl span { font-size: 13px; color: var(--muted); }
+.layer-items { flex: 1; display: flex; gap: 10px; align-items: stretch; }
+.lbox { flex: 1; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; display: flex; flex-direction: column; justify-content: center; }
+.lbox b { font-size: 15px; color: var(--ink); }
+.lbox span { font-size: 13px; color: var(--muted); margin-top: 2px; line-height: 1.25; }
+.lbox.ind { background: var(--indigo-soft); border-color: transparent; } .lbox.ind b { color: var(--indigo); }
+.lbox.grn { background: var(--green-soft); border-color: transparent; } .lbox.grn b { color: var(--green); }
+.lbox.amb { background: var(--amber-soft); border-color: transparent; } .lbox.amb b { color: var(--amber); }
+
+/* langgraph nodes */
+.lg-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.lg-node { background: var(--bg); border-radius: 14px; padding: 14px 16px; border-left: 5px solid var(--indigo); position: relative; }
+.lg-node.grn { border-left-color: var(--green); background: var(--green-soft); }
+.lg-node.amb { border-left-color: var(--amber); background: var(--amber-soft); }
+.lg-node.cor { border-left-color: var(--coral); background: var(--coral-soft); }
+.lg-node .num { font-family: "Bricolage Grotesque", sans-serif; font-size: 13px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.lg-node h3 { font-size: 18px; margin: 3px 0 4px; color: var(--ink); }
+.lg-node p { margin: 0; font-size: 14.5px; line-height: 1.35; color: var(--ink); opacity: 0.85; }
+
+/* metrics / big numbers */
+.kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+.kpi { background: var(--bg); border-radius: 14px; padding: 14px 18px; }
+.kpi b { font-family: "Bricolage Grotesque", sans-serif; font-size: 36px; font-weight: 800; color: var(--indigo); display: block; line-height: 1.05; }
+.kpi.grn b { color: var(--green); } .kpi.amb b { color: var(--amber); }
+.kpi span { font-size: 14.5px; color: var(--muted); display: block; margin-top: 4px; }
+
+/* code block */
+.codebox { background: #141522; color: #E8EAF6; border-radius: 14px; padding: 16px 20px; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 14.5px; line-height: 1.55; overflow: hidden; }
+.codebox .cm { color: #8B90B2; }
+.codebox .kw { color: #7EE0BC; font-weight: 600; }
+
+/* testing table */
+.ttable { display: grid; grid-template-columns: 210px 1fr 1.4fr; gap: 8px 10px; flex: 1; grid-template-rows: auto 1fr 1fr 1fr 1fr; }
+.th { font-size: 13px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); padding: 0 12px; }
+.tp, .tc { background: var(--bg); border-radius: 12px; padding: 10px 14px; display: flex; align-items: center; font-size: 15.5px; line-height: 1.32; color: var(--muted); }
+.tp { font-family: "Bricolage Grotesque", sans-serif; font-weight: 700; font-size: 18px; color: var(--ink); gap: 10px; }
+.tp i { font-style: normal; color: var(--indigo); font-size: 22px; }
+.tc:nth-child(3n) { background: var(--green-soft); color: var(--ink); }
+.tstats { display: flex; gap: 14px; flex: none; }
+.tstats div { flex: 1; background: var(--green-soft); border-radius: 14px; padding: 10px 18px; display: flex; align-items: baseline; gap: 12px; }
+.tstats b { font-family: "Bricolage Grotesque", sans-serif; font-size: 36px; font-weight: 800; color: var(--green); line-height: 1; }
+.tstats span { font-size: 16px; color: var(--ink); font-weight: 600; }
+
+/* demo / Q&A */
+.sdemo { align-items: center; justify-content: center; background: var(--indigo); box-shadow: none; text-align: center; }
+.sdemo h1 { font-size: 156px; line-height: 1; font-weight: 800; color: #fff; }
+.sdemo p { font-size: 26px; margin: 18px 0 0; color: #fff; opacity: 0.9; max-width: 820px; }
+:root[data-theme="dark"] .sdemo h1, :root[data-theme="dark"] .sdemo p { color: #14122E; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .sdemo h1, :root:not([data-theme="light"]) .sdemo p { color: #14122E; } }
+
+/* rubric summary */
+.rubric { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; flex: 1; }
+.rcard { background: var(--bg); border-radius: 14px; padding: 16px 18px; display: flex; flex-direction: column; justify-content: space-between; }
+.rcard .pts { font-family: "Bricolage Grotesque", sans-serif; font-size: 14px; font-weight: 800; color: var(--indigo); background: var(--indigo-soft); padding: 3px 10px; border-radius: 999px; align-self: flex-start; margin-bottom: 8px; }
+.rcard h3 { font-size: 19px; margin-bottom: 4px; }
+.rcard p { margin: 0; font-size: 15px; line-height: 1.38; color: var(--muted); }
+</style>
+</head>
+<body>
+<div id="viewport"><div id="frame"><div id="stage">
+
+<!-- SLIDE 1: TITLE -->
+<section class="slide s1" id="slide-1" aria-label="Title">
+  <div class="left">
+    <span class="tag">Hackathon — Domain-Specific AI Assistant with RAG</span>
+    <h1>Restaurant Review Insights</h1>
+    <p class="sub">An F&amp;B intelligence assistant that turns thousands of Google Maps reviews into cited answers, competitive playbooks, and voice briefings.</p>
+    <div class="meta">
+      <span class="pill ind">FastAPI + OpenAPI</span>
+      <span class="pill grn">LangChain &amp; LangGraph</span>
+      <span class="pill amb">Pinecone RAG</span>
+      <span class="pill">OpenAI + HF TTS</span>
+      <span class="pill">React + TypeScript</span>
+    </div>
+  </div>
+  <div class="right">
+    <div class="rv"><span class="st">★★☆☆☆</span> Waited 45 mins on Friday dinner; food arrived lukewarm.</div>
+    <div class="rv indent1"><span class="st">★★★★★</span> Best grilled pork in District 1 — fast &amp; friendly!</div>
+    <div class="rv indent2"><span class="st">★★☆☆☆</span> Rival Bistro is overpriced for small portions lately.</div>
+    <div class="arrowdown">↓ Pinecone RAG + LangChain + LangGraph ↓</div>
+    <div class="fixcard">
+      <b>Grounded AI Action &amp; Citations</b>
+      Answers manager Q&amp;A with exact <code>review_id</code> citations, builds non-disparaging Gap-to-Win playbooks, and reads summaries aloud.
+    </div>
+  </div>
+</section>
+
+<!-- SLIDE 2: DOMAIN, PROBLEM & USER STORIES -->
+<section class="slide" id="slide-2" aria-label="Domain and User Stories">
+  <span class="tag">01 · Domain &amp; Challenge (20 pts)</span>
+  <h2>F&amp;B managers drown in reviews without competitive context</h2>
+  <p class="lede">Challenge: Build an AI assistant that understands manager intent, dynamically retrieves relevant reviews, and produces verifiable actions.</p>
+  <div class="body" style="flex-direction:column; gap:18px;">
+    <div class="grid3">
+      <div class="card cor">
+        <h3>The Core Pain</h3>
+        <ul>
+          <li>Locations receive 500–3,000+ reviews across 6 aspects (food, service, wait time, hygiene, ambience, price).</li>
+          <li>Star ratings alone hide root causes and rival gaps.</li>
+          <li>Managers lack time to read dashboards mid-shift.</li>
+        </ul>
+      </div>
+      <div class="card ind">
+        <h3>User Stories (MVP)</h3>
+        <ul>
+          <li><b>Manager Q&amp;A:</b> Ask follow-up questions and verify every claim with real guest quotes.</li>
+          <li><b>Competitive Playbook:</b> Turn rival complaints into weekly ops moves &amp; ad visuals.</li>
+          <li><b>Hands-Free Voice:</b> Listen to AI summaries via TTS.</li>
+        </ul>
+      </div>
+      <div class="card grn">
+        <h3>Success Metrics</h3>
+        <ul>
+          <li><b>100% citation grounding</b> (invalid IDs rejected).</li>
+          <li><b>&lt;2s analysis latency</b> via 99.3% context compression.</li>
+          <li><b>Zero-crash resilience</b> with deterministic fallbacks on any LLM/vector outage.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- SLIDE 3: TECH STACK MAPPING -->
+<section class="slide" id="slide-3" aria-label="Technology Stack">
+  <span class="tag">02 · Technology Stack</span>
+  <h2>Every Hackathon requirement mapped to production code</h2>
+  <div class="body">
+    <div class="grid3x2">
+      <div class="card ind">
+        <h3>LLM &amp; OpenAPI</h3>
+        <p>FastAPI auto-generates OpenAPI/Swagger (<code>/docs</code>). Uses <code>gpt-4o-mini</code> + <code>gpt-image-2.6</code> via configurable <code>OPENAI_BASE_URL</code> (supports OpenAI, Azure, or HF/gateway models).</p>
+      </div>
+      <div class="card grn">
+        <h3>LangChain (<code>llm.py</code>)</h3>
+        <p>Single factory for <code>ChatOpenAI</code> &amp; <code>OpenAIEmbeddings</code>. Runs LCEL chains: <code>prompt | model (JSON) | PydanticOutputParser</code> with strict schemas.</p>
+      </div>
+      <div class="card amb">
+        <h3>LangGraph (<code>playbook.py</code>)</h3>
+        <p>6-node <code>StateGraph</code> orchestrating Dual-Side RAG, pattern extraction, LLM synthesis, policy verification, and self-correction retry loops.</p>
+      </div>
+      <div class="card grn">
+        <h3>Embeddings &amp; Pinecone</h3>
+        <p><code>text-embedding-3-small</code> (1536-dim) stored in Pinecone (cosine). Minimal metadata + SQL hydration with SHA-256 hash freshness checks.</p>
+      </div>
+      <div class="card amb">
+        <h3>Hugging Face &amp; TTS</h3>
+        <p><code>POST .../analyses/{id}/tts</code> calls Hugging Face (<code>facebook/mms-tts-eng</code>) or Kokoro TTS with server-side tokens and a 64-clip LRU cache.</p>
+      </div>
+      <div class="card">
+        <h3>Tool Orchestration &amp; UI</h3>
+        <p>Structured pipelines combine SQL analytics, Pinecone search, Google Places sync, and image generation behind a React + TypeScript RBAC dashboard.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- SLIDE 4: SYSTEM ARCHITECTURE -->
+<section class="slide" id="slide-4" aria-label="System Architecture">
+  <span class="tag">03 · System Architecture</span>
+  <h2>Thin routers, fat AI services, and resilient data layers</h2>
+  <div class="body">
+    <div class="arch">
+      <div class="layer">
+        <div class="layer-lbl"><b>Frontend UI</b><span>React + TypeScript</span></div>
+        <div class="layer-items">
+          <div class="lbox"><b>Overview &amp; Insights</b><span>6-aspect breakdown + TTS audio player</span></div>
+          <div class="lbox ind"><b>Manager Chatbot</b><span>Multi-turn RAG Q&amp;A + cited review cards</span></div>
+          <div class="lbox grn"><b>Market Comparison</b><span>Competitor set, gap table, playbooks &amp; alerts</span></div>
+        </div>
+      </div>
+      <div class="layer">
+        <div class="layer-lbl"><b>FastAPI + OpenAPI</b><span>JWT Auth &amp; RBAC</span></div>
+        <div class="layer-items">
+          <div class="lbox"><b>/restaurants &amp; /reviews</b><span>CRUD, search, spam detect, analyze, TTS</span></div>
+          <div class="lbox ind"><b>/restaurants/{id}/chat</b><span>Stateless 10-turn conversational RAG</span></div>
+          <div class="lbox grn"><b>/competitors/*</b><span>Gap explain, Playbook, Price-Power, Strikes</span></div>
+        </div>
+      </div>
+      <div class="layer">
+        <div class="layer-lbl"><b>AI Orchestration</b><span>LangChain + LangGraph</span></div>
+        <div class="layer-items">
+          <div class="lbox ind"><b>llm.py (LangChain)</b><span>Structured &amp; conversational JSON chains</span></div>
+          <div class="lbox amb"><b>playbook.py (LangGraph)</b><span>6-node StateGraph + citation/policy loop</span></div>
+          <div class="lbox grn"><b>vector_store.py</b><span>Embed, upsert, cosine query, hash validate</span></div>
+        </div>
+      </div>
+      <div class="layer">
+        <div class="layer-lbl"><b>Data &amp; Providers</b><span>Source of Truth + AI</span></div>
+        <div class="layer-items">
+          <div class="lbox"><b>SQLite (SQLAlchemy)</b><span>Canonical reviews, analyses, cache, RBAC</span></div>
+          <div class="lbox grn"><b>Pinecone Index</b><span>1536-dim vectors + minimal metadata</span></div>
+          <div class="lbox amb"><b>OpenAI / HF / Google</b><span>Chat, Embeddings, Images, HF TTS, Places</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- SLIDE 5: PINECONE & EMBEDDINGS -->
+<section class="slide" id="slide-5" aria-label="Pinecone Vector Architecture">
+  <span class="tag">04 · Vector DB &amp; Embeddings (25 pts)</span>
+  <h2>Pinecone + SQL hybrid: fast semantic search, zero stale data</h2>
+  <div class="body" style="flex-direction:column; gap:20px;">
+    <div class="pipe">
+      <div class="box neu">Review / Query<span>Stored in SQLite</span></div><div class="ar">→</div>
+      <div class="box ind">OpenAI Embeddings<span>text-embedding-3-small (1536d)</span></div><div class="ar">→</div>
+      <div class="box grn">Pinecone Index<span>Cosine search + restaurant filter</span></div><div class="ar">→</div>
+      <div class="box amb">SQL Hydration<span>Verify SHA-256 content_hash</span></div><div class="ar">→</div>
+      <div class="box ind">Ranked Results<span>Verified Review objects</span></div>
+    </div>
+    <div class="grid3">
+      <div class="card grn">
+        <h3>Minimal Metadata Design</h3>
+        <p>Pinecone stores only <code>review_id</code>, <code>restaurant_id</code>, <code>model</code>, and <code>content_hash</code>. No PII or duplicated review text ever leaves SQLite.</p>
+      </div>
+      <div class="card ind">
+        <h3>3 Core Vector Capabilities</h3>
+        <ul>
+          <li><b>Semantic Search:</b> <code>GET /reviews/search</code></li>
+          <li><b>Competitor Centroids:</b> Ranks rivals by review-profile cosine similarity.</li>
+          <li><b>RAG Retrieval:</b> Feeds Chatbot, Playbook &amp; Price-Power.</li>
+        </ul>
+      </div>
+      <div class="card amb">
+        <h3>Idempotent Backfill &amp; Fallback</h3>
+        <p><code>backfill_embeddings.py</code> only embeds missing/changed reviews. If Pinecone is unconfigured, search &amp; chat cleanly fall back to SQL keyword matching.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- SLIDE 6: MANAGER CHATBOT RAG -->
+<section class="slide" id="slide-6" aria-label="Manager Chatbot RAG">
+  <span class="tag">05 · Conversational RAG</span>
+  <h2>Manager Chatbot: multi-turn Q&amp;A with strict review citations</h2>
+  <div class="body" style="flex-direction:column; gap:20px;">
+    <div class="pipe">
+      <div class="box neu">POST /chat<span>Question + ≤10 turns history</span></div><div class="ar">→</div>
+      <div class="box grn">3-Tier Retrieval<span>Pinecone → Keyword → Recent</span></div><div class="ar">→</div>
+      <div class="box ind">Context Assembly<span>Global metrics + Analysis + 6 quotes</span></div><div class="ar">→</div>
+      <div class="box ind">LangChain Chain<span>MessagesPlaceholder + JSON mode</span></div><div class="ar">→</div>
+      <div class="box amb">Citation Guard<span>Verify every cited_review_id</span></div>
+    </div>
+    <div class="grid2">
+      <div class="card ind">
+        <h3>Why it answers accurately</h3>
+        <ul>
+          <li>Injects <b>exact 6-aspect metrics</b> + latest cached <code>Analysis</code> (zero extra analysis LLM cost).</li>
+          <li>Uses <code>MessagesPlaceholder("history")</code> with <code>HumanMessage</code>/<code>AIMessage</code> objects for safe follow-up context.</li>
+          <li>Returns <code>retrieval_mode</code> (<code>semantic</code> / <code>keyword</code> / <code>recent</code>) for full transparency.</li>
+        </ul>
+      </div>
+      <div class="card grn">
+        <h3>Hallucination &amp; Outage Protection</h3>
+        <ul>
+          <li>LLM must return <code>cited_review_ids</code> in strict JSON (<code>ChatLLMOutput</code>).</li>
+          <li>Any fabricated or out-of-scope ID raises <code>ValueError</code> and triggers <code>generate_heuristic_answer()</code>.</li>
+          <li>System prompt treats review text strictly as untrusted data (prompt-injection safe).</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- SLIDE 7: LANGGRAPH PLAYBOOK -->
+<section class="slide" id="slide-7" aria-label="LangGraph Agentic Workflow">
+  <span class="tag">06 · LangGraph Multi-Step Workflow</span>
+  <h2>Gap-to-Win Playbook: Dual-Side RAG in a 6-node StateGraph</h2>
+  <p class="lede"><code>POST /restaurants/{id}/competitors/playbook</code> pairs rival 1–3★ complaints with your 4–5★ proof to generate ops moves, copy, and PNG/SVG visuals.</p>
+  <div class="body" style="flex-direction:column; gap:14px; margin-top:16px;">
+    <div class="lg-grid">
+      <div class="lg-node">
+        <div class="num">Node 1 · Gate</div>
+        <h3>score_gaps</h3>
+        <p>Loads <code>PINNED</code>/<code>MANUAL</code> rivals &amp; <code>ATTACK</code> aspects. Aborts with <code>422</code> if insufficient rival complaints.</p>
+      </div>
+      <div class="lg-node grn">
+        <div class="num">Node 2 · Dual-Side RAG</div>
+        <h3>retrieve_dual_rag</h3>
+        <p>Queries Pinecone twice: fetches <b>rival 1–3★ complaints</b> + <b>your own 4–5★ proof quotes</b>.</p>
+      </div>
+      <div class="lg-node">
+        <div class="num">Node 3 · Clustering</div>
+        <h3>extract_patterns</h3>
+        <p>Groups complaints by <code>(Dish, Shift/Time, RootCause)</code> e.g. Friday dinner wait spikes.</p>
+      </div>
+      <div class="lg-node ind">
+        <div class="num">Node 4 · LangChain LLM</div>
+        <h3>synthesize_playbook</h3>
+        <p>Generates <code>PlaybookLLMOutput</code> (moves, social copy, <code>image_prompt</code>) with owner tone &amp; custom prompt.</p>
+      </div>
+      <div class="lg-node amb">
+        <div class="num">Node 5 · Policy Verifier</div>
+        <h3>verify_grounding_and_policy</h3>
+        <p>Checks: (1) all cited IDs in Pinecone pool, (2) <b>zero rival names</b> in ad copy. Retries Node 4 once on fail.</p>
+      </div>
+      <div class="lg-node cor">
+        <div class="num">Node 6 · Safety Net</div>
+        <h3>heuristic_fallback</h3>
+        <p>If retry fails or LLM times out, builds a safe grounded playbook. Result is cached in SQLite ($0 repeat reads).</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- SLIDE 8: PRICE-POWER, STRIKE ALERTS & HF TTS -->
+<section class="slide" id="slide-8" aria-label="Revenue Intelligence and Voice">
+  <span class="tag">07 · Revenue Intelligence &amp; Voice</span>
+  <h2>Pricing power, real-time rival alerts, and Hugging Face TTS</h2>
+  <div class="body">
+    <div class="grid3">
+      <div class="card grn">
+        <h3>Menu Price-Power Radar</h3>
+        <p style="margin-bottom:8px;"><code>GET .../competitors/price-power</code> uses Pinecone Dual-Side RAG on <code>food</code> + <code>price</code> reviews to classify items:</p>
+        <ul>
+          <li><b>SAFE_PRICE_RAISE:</b> High praise, low friction.</li>
+          <li><b>VALUE_LEAK:</b> Own portion/price complaints.</li>
+          <li><b>COUNTER_SPECIAL:</b> Exploit rival value drops.</li>
+        </ul>
+      </div>
+      <div class="card cor">
+        <h3>Sync-Triggered Strike Alerts</h3>
+        <p style="margin-bottom:8px;">Runs deterministically after Google sync commits in <code>sync.py</code>:</p>
+        <ul>
+          <li>Detects <b>≥3 low-rated (≤3★)</b> rival reviews on the same aspect within 7 days.</li>
+          <li>Deduplicated per window; isolated <code>try/except</code> never breaks a sync.</li>
+        </ul>
+      </div>
+      <div class="card amb">
+        <h3>Hugging Face / Kokoro TTS</h3>
+        <p style="margin-bottom:8px;"><code>POST .../analyses/{id}/tts</code> reads the AI summary aloud:</p>
+        <ul>
+          <li>Supports HF Inference (<code>facebook/mms-tts-eng</code>) &amp; OpenAI-compatible Kokoro.</li>
+          <li>1 automatic warm-up retry + <b>64-clip LRU cache</b>; API tokens stay server-side.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- SLIDE 9: SCALED ANALYSIS & GUARDRAILS -->
+<section class="slide" id="slide-9" aria-label="Context Compression and Guardrails">
+  <span class="tag">08 · LLM Relevance &amp; Guardrails (15 pts)</span>
+  <h2>100% review coverage at $0.002/run with built-in safety</h2>
+  <div class="body" style="flex-direction:column; gap:18px;">
+    <div class="kpis">
+      <div class="kpi"><b>2,833 → 45</b><span>Stratified high-signal reviews sampled</span></div>
+      <div class="kpi grn"><b>99.3%</b><span>Prompt token compression (~2,500 tokens)</span></div>
+      <div class="kpi amb"><b>~1.6s</b><span>Single-shot LLM latency (~$0.002/run)</span></div>
+      <div class="kpi grn"><b>100%</b><span>Exact math via 15ms Python Stage 1</span></div>
+    </div>
+    <div class="grid4" style="flex:1;">
+      <div class="card ind">
+        <h3>Zero Math Hallucination</h3>
+        <p>Star distributions, trends, and 6-aspect averages are computed deterministically in Python before the LLM writes insights.</p>
+      </div>
+      <div class="card grn">
+        <h3>Citation Enforcement</h3>
+        <p>Chatbot, Gap Explain, Playbook, and Price-Power validate every <code>review_id</code> against retrieved context.</p>
+      </div>
+      <div class="card amb">
+        <h3>RBAC &amp; Plan Gating</h3>
+        <p>JWT roles (<code>OWNER</code>, <code>ANALYST</code>, <code>ADMIN</code>) + feature entitlements gate endpoints cleanly at the router layer.</p>
+      </div>
+      <div class="card">
+        <h3>Zero-Crash Fallbacks</h3>
+        <p>Missing keys, cold models, or malformed JSON trigger heuristic/SVG fallbacks—never unhandled 500s.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- SLIDE 10: TESTING & EVALUATION -->
+<section class="slide" id="slide-10" aria-label="Testing and Robustness">
+  <span class="tag">09 · Testing &amp; Robustness (10 pts)</span>
+  <h2>Automated verification across RAG, LangGraph, vectors &amp; edge cases</h2>
+  <div class="body" style="flex-direction:column; gap:12px; margin-top:16px;">
+    <div class="ttable">
+      <div class="th">Module</div><div class="th">Scenarios &amp; Edge Cases Tested</div><div class="th">Verified Behavior</div>
+      <div class="tp"><i>1</i>RAG Chatbot</div>
+      <div class="tc">Multi-turn history, semantic/keyword/recent modes, fabricated review IDs, blank/long input, RBAC</div>
+      <div class="tc">Valid citations returned; fabricated IDs trigger heuristic fallback; owners scoped to assigned restaurants (404).</div>
+      <div class="tp"><i>2</i>LangGraph Playbook</div>
+      <div class="tc">Dual-RAG retrieval, rival name leak in copy, retry loop, cache hit/refresh, 422/503, PNG→SVG fallback</div>
+      <div class="tc">Policy verifier catches rival names &amp; retries; cached playbooks return in $0; SVG card served on image failure.</div>
+      <div class="tp"><i>3</i>Pinecone &amp; LangChain</div>
+      <div class="tc">Cosine ranking, stale SHA-256 hash, missing Pinecone, markdown-fenced JSON, provider outage</div>
+      <div class="tc">Stale vectors skipped; keyword fallback activates cleanly; <code>RecordingChatModel</code> runs 100% offline.</div>
+      <div class="tp"><i>4</i>TTS, Strikes &amp; API</div>
+      <div class="tc">Cold HF model, timeout, LRU cache, 3-review strike cluster, duplicate/spam detection, plan gating</div>
+      <div class="tc">Clear HTTP codes per error; strike alerts deduplicated without failing sync; spam/duplicates rejected cleanly.</div>
+    </div>
+    <div class="tstats">
+      <div><b>184</b><span>Backend unit &amp; integration tests — 100% passing (20.8s)</span></div>
+      <div><b>0</b><span>Live paid API calls needed in CI tests</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- SLIDE 11: DEPLOYMENT & DEMO SCRIPT -->
+<section class="slide" id="slide-11" aria-label="Deployment and Demo Script">
+  <span class="tag">10 · Local Deployment &amp; Demo Flow (15 pts)</span>
+  <h2>One-command Docker setup and 4-step live demo walkthrough</h2>
+  <div class="body">
+    <div style="flex:1.05; display:flex; flex-direction:column; gap:14px;">
+      <div class="codebox">
+        <div class="cm"># 1. Configure .env (OPENAI, PINECONE, HF_TOKEN)</div>
+        <div><span class="kw">cp</span> .env.example .env</div>
+        <br>
+        <div class="cm"># 2. Build &amp; start FastAPI (:8000) + React (:5173)</div>
+        <div><span class="kw">docker compose</span> up --build -d</div>
+        <br>
+        <div class="cm"># 3. Seed restaurants/users &amp; backfill Pinecone vectors</div>
+        <div><span class="kw">docker compose</span> run --rm seed</div>
+        <div><span class="kw">docker compose</span> run --rm backfill-embeddings</div>
+        <br>
+        <div class="cm"># 4. Run full automated test suite (184 tests)</div>
+        <div><span class="kw">docker compose</span> run --rm test</div>
+      </div>
+      <div style="display:flex; gap:10px; flex-wrap:wrap;">
+        <span class="pill ind">Swagger OpenAPI: localhost:8000/docs</span>
+        <span class="pill grn">Web UI: localhost:5173</span>
+      </div>
+    </div>
+    <div class="card ind" style="flex:0.95; justify-content:center; gap:10px;">
+      <h3>Live Demo Script (5 mins)</h3>
+      <ul>
+        <li><b>Step 1 — Insights &amp; Voice:</b> Run 2-Stage Hybrid analysis &amp; click <b>Read Aloud</b> (Hugging Face / Kokoro TTS).</li>
+        <li><b>Step 2 — Manager Chatbot (RAG):</b> Ask <i>"Why are weekend wait ratings dropping?"</i> → inspect cited reviews &amp; follow-up turn.</li>
+        <li><b>Step 3 — LangGraph Playbook:</b> Open Market Comparison → generate <b>Gap-to-Win Playbook</b> &amp; on-demand social visual.</li>
+        <li><b>Step 4 — Revenue Radar:</b> Inspect <b>Price-Power</b> signals &amp; Swagger OpenAPI endpoints.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- SLIDE 12: LIVE DEMO -->
+<section class="slide sdemo" id="slide-12" aria-label="Live Demo">
+  <h1>Live Demo</h1>
+  <p>FastAPI Swagger UI (:8000/docs) &nbsp;·&nbsp; React Dashboard (:5173) &nbsp;·&nbsp; Live Pinecone RAG &amp; LangGraph</p>
+</section>
+
+<!-- SLIDE 13: SUMMARY & Q&A -->
+<section class="slide" id="slide-13" aria-label="Summary and Q&A">
+  <span class="tag">11 · Summary &amp; Q&amp;A</span>
+  <h2>Built for the Hackathon rubric — ready for production F&amp;B</h2>
+  <div class="body" style="flex-direction:column; gap:16px;">
+    <div class="rubric">
+      <div class="rcard"><span class="pts">20 pts · Innovation</span><h3>Real F&amp;B Intelligence</h3><p>Moves beyond static star ratings to competitive playbooks, pricing power, and voice summaries.</p></div>
+      <div class="rcard"><span class="pts">25 pts · RAG Pipeline</span><h3>Single &amp; Dual-Side RAG</h3><p>Pinecone cosine search + SQL hash hydration powering Chatbot, Playbook, and Price-Power.</p></div>
+      <div class="rcard"><span class="pts">15 pts · UI Quality</span><h3>Interactive Dashboard</h3><p>React + TypeScript RBAC workspace with chat dialog, gap tables, and audio playback.</p></div>
+      <div class="rcard"><span class="pts">15 pts · LLM Relevance</span><h3>Strict Grounding</h3><p>LangChain JSON schemas + LangGraph verifier guarantee real citations and non-disparaging copy.</p></div>
+      <div class="rcard"><span class="pts">10 pts · Testing</span><h3>184 Passing Tests</h3><p>Offline deterministic test suite covering RAG, LangGraph retries, Pinecone, TTS, and RBAC.</p></div>
+      <div class="rcard" style="background:var(--indigo-soft);"><span class="pts" style="background:var(--surface);">15 pts · Deployment</span><h3 style="color:var(--indigo);">Thank You — Q&amp;A</h3><p style="color:var(--ink);">Docker Compose ready, OpenAPI documented, and live on localhost. Questions welcome!</p></div>
+    </div>
+  </div>
+</section>
+
+</div></div></div>
+
+<div id="bar">
+  <span class="brand">Restaurant Review Insights · Hackathon RAG Deck</span>
+  <button class="nav" id="theme" aria-label="Toggle light or dark theme">Theme</button>
+  <button class="nav" id="prev" aria-label="Previous slide">Back</button>
+  <div id="dots" role="tablist" aria-label="Slides"></div>
+  <span id="count" aria-live="polite">1 / 13</span>
+  <button class="nav" id="next" aria-label="Next slide">Next</button>
+  <button class="nav" id="fs" aria-label="Toggle full screen">Full screen</button>
+</div>
+
+<script>
+(function () {
+  var slides = Array.prototype.slice.call(document.querySelectorAll(".slide"));
+  var total = slides.length, cur = 0;
+  var frame = document.getElementById("frame"), stage = document.getElementById("stage"), vp = document.getElementById("viewport");
+  var dots = document.getElementById("dots"), count = document.getElementById("count");
+
+  function fit() {
+    var k = Math.min(vp.clientWidth / 1280, vp.clientHeight / 720);
+    if (!(k > 0)) k = 1;
+    stage.style.transform = "scale(" + k + ")";
+    frame.style.width = 1280 * k + "px";
+    frame.style.height = 720 * k + "px";
+  }
+  window.addEventListener("resize", fit);
+
+  slides.forEach(function (s, i) {
+    var b = document.createElement("button");
+    b.setAttribute("aria-label", "Go to slide " + (i + 1));
+    b.addEventListener("click", function () { go(i); });
+    dots.appendChild(b);
+  });
+
+  function go(i, fromHash) {
+    cur = Math.max(0, Math.min(total - 1, i));
+    slides.forEach(function (s, j) { s.classList.toggle("active", j === cur); });
+    Array.prototype.forEach.call(dots.children, function (b, j) {
+      if (j === cur) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current");
+    });
+    count.textContent = (cur + 1) + " / " + total;
+    if (!fromHash) { try { history.replaceState(null, "", "#slide-" + (cur + 1)); } catch (e) {} }
+  }
+  function fromHash() {
+    var m = /^#slide-(\d+)$/.exec(location.hash);
+    go(m ? parseInt(m[1], 10) - 1 : 0, true);
+  }
+  window.addEventListener("hashchange", fromHash);
+
+  document.getElementById("prev").addEventListener("click", function () { go(cur - 1); });
+  document.getElementById("next").addEventListener("click", function () { go(cur + 1); });
+  document.getElementById("theme").addEventListener("click", function () {
+    var root = document.documentElement;
+    var isDark = root.getAttribute("data-theme") === "dark" ||
+      (!root.getAttribute("data-theme") && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    root.setAttribute("data-theme", isDark ? "light" : "dark");
+  });
+  document.getElementById("fs").addEventListener("click", function () {
+    try {
+      if (document.fullscreenElement) document.exitFullscreen();
+      else document.documentElement.requestFullscreen();
+    } catch (e) {}
+  });
+  document.addEventListener("keydown", function (e) {
+    var t = e.target && e.target.tagName;
+    if (t === "INPUT" || t === "SELECT" || t === "TEXTAREA") return;
+    if (e.key === "ArrowRight" || e.key === "PageDown" || e.key === " ") { e.preventDefault(); go(cur + 1); }
+    else if (e.key === "ArrowLeft" || e.key === "PageUp") { e.preventDefault(); go(cur - 1); }
+    else if (e.key === "Home") go(0);
+    else if (e.key === "End") go(total - 1);
+    else if (e.key === "f" || e.key === "F") document.getElementById("fs").click();
+  });
+
+  fit();
+  fromHash();
+})();
+</script>
+</body>
+</html>
