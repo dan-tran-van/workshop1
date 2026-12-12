@@ -19,6 +19,10 @@ class Settings(BaseSettings):
     TTS_MODEL: str = "kokoro"
     TTS_VOICE: str = "af_heart"
     OPENAI_EMBEDDING_MODEL: str = "text-embedding-3-small"
+    # Optional separate credentials/endpoint for embeddings (e.g. the chat gateway has no embedding model).
+    # Empty = reuse OPENAI_API_KEY / OPENAI_BASE_URL.
+    EMBEDDING_API_KEY: str = ""
+    EMBEDDING_BASE_URL: str = ""
     OPENAI_IMAGE_MODEL: str = "gpt-image-2.6"
     PINECONE_API_KEY: str = ""
     PINECONE_INDEX_NAME: str = ""

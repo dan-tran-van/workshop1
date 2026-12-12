@@ -34,6 +34,17 @@ def _provider_kwargs() -> Dict[str, Any]:
     return kwargs
 
 
+def _embedding_kwargs() -> Dict[str, Any]:
+    """Embedding credentials; fall back to the chat provider when no dedicated ones are set."""
+    kwargs = _provider_kwargs()
+    if settings.EMBEDDING_API_KEY.strip():
+        kwargs["api_key"] = settings.EMBEDDING_API_KEY.strip()
+        kwargs.pop("base_url", None)
+    if settings.EMBEDDING_BASE_URL.strip():
+        kwargs["base_url"] = settings.EMBEDDING_BASE_URL.strip()
+    return kwargs
+
+
 def get_chat_model(model: Optional[str] = None, temperature: float = 0.2) -> BaseChatModel:
     """Build the chat model used for analysis and explanations."""
     return ChatOpenAI(
@@ -49,7 +60,7 @@ def get_embeddings_model(model: str) -> Embeddings:
         model=model,
         # Send raw text as before; token-length checking would download tiktoken files at runtime.
         check_embedding_ctx_length=False,
-        **_provider_kwargs(),
+        **_embedding_kwargs(),
     )
 
 

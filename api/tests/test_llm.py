@@ -70,7 +70,8 @@ class StructuredChainTestCase(unittest.TestCase):
 
     def test_model_factories_use_configured_key_and_defaults(self) -> None:
         with patch.object(settings, "OPENAI_API_KEY", "test-only-key"), patch.object(settings, "OPENAI_MODEL", "configured-model"), \
-                patch.object(settings, "OPENAI_BASE_URL", ""), \
+                patch.object(settings, "OPENAI_BASE_URL", ""), patch.object(settings, "EMBEDDING_API_KEY", ""), \
+                patch.object(settings, "EMBEDDING_BASE_URL", ""), \
                 patch("app.services.llm.ChatOpenAI") as chat, patch("app.services.llm.OpenAIEmbeddings") as embeddings:
             get_chat_model()
             get_embeddings_model("embed-model")
@@ -83,12 +84,25 @@ class StructuredChainTestCase(unittest.TestCase):
     def test_model_factories_use_custom_base_url_when_configured(self) -> None:
         gateway = "https://gateway.example.test/v1"
         with patch.object(settings, "OPENAI_API_KEY", "test-only-key"), patch.object(settings, "OPENAI_BASE_URL", f" {gateway} "), \
+                patch.object(settings, "EMBEDDING_API_KEY", ""), patch.object(settings, "EMBEDDING_BASE_URL", ""), \
                 patch("app.services.llm.ChatOpenAI") as chat, patch("app.services.llm.OpenAIEmbeddings") as embeddings:
             get_chat_model("gateway-model")
             get_embeddings_model("embed-model")
 
         self.assertEqual(chat.call_args.kwargs["base_url"], gateway)
         self.assertEqual(embeddings.call_args.kwargs["base_url"], gateway)
+
+    def test_embeddings_use_dedicated_credentials_while_chat_keeps_gateway(self) -> None:
+        with patch.object(settings, "OPENAI_API_KEY", "chat-key"), patch.object(settings, "OPENAI_BASE_URL", "https://gateway.example.test/v1"), \
+                patch.object(settings, "EMBEDDING_API_KEY", " embed-key "), patch.object(settings, "EMBEDDING_BASE_URL", ""), \
+                patch("app.services.llm.ChatOpenAI") as chat, patch("app.services.llm.OpenAIEmbeddings") as embeddings:
+            get_chat_model()
+            get_embeddings_model("embed-model")
+
+        self.assertEqual(chat.call_args.kwargs["api_key"], "chat-key")
+        self.assertEqual(chat.call_args.kwargs["base_url"], "https://gateway.example.test/v1")
+        self.assertEqual(embeddings.call_args.kwargs["api_key"], "embed-key")
+        self.assertNotIn("base_url", embeddings.call_args.kwargs)
 
     def test_conversational_chain_includes_history_verbatim_in_json_mode(self) -> None:
         reply = json.dumps({"answer": "Focus on {wait_time} first.", "cited_review_ids": [4]})
