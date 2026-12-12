@@ -1,10 +1,8 @@
-"""Market comparison: competitive set suggestions (US-01) and criteria gap analysis (US-02).
+"""Market comparison: user-selected competitive set (US-01) and criteria gap analysis (US-02).
 
-Scope notes (see docs/market-comparison.md for the roadmap):
-- The datasets have no coordinates, cuisine or price level, so candidates are not filtered by
-  radius, cuisine or price. Every other restaurant in the workspace is a candidate.
-- Ranking: competitors with collected reviews come first, then restaurants without reviews,
-  each group ordered by how close their Google review volume is to the owner's restaurant.
+Scope notes (see docs/market-comparison.md):
+- The competitive set is exactly the restaurants the owner selected. The system does not
+  suggest competitors; owners search workspace restaurants and add them.
 - Criteria are the six fixed analysis aspects, scored on the same 1-5 scale for every place:
   the average star rating of the reviews whose text mentions that aspect.
 """
@@ -21,24 +19,15 @@ from app.config import settings
 from app.models import CompetitorSelection, Restaurant, Review
 from app.services.analysis import ASPECT_ITEMS, ASPECTS_KEYWORDS
 from app.services.llm import build_structured_chain, resolve_chat_model_name
-from app.services.vector_store import (
-    embed_texts,
-    rank_restaurants_by_embedding_similarity,
-    search_similar_reviews,
-)
+from app.services.vector_store import embed_texts, search_similar_reviews
 
 logger = logging.getLogger(__name__)
 
 ASPECTS: Tuple[str, ...] = tuple(ASPECTS_KEYWORDS)
-KEPT_STATUSES = ("PINNED", "MANUAL")
+# PINNED is a legacy status from the removed suggestion flow; those rows still count as selected.
+SELECTED_STATUSES = ("MANUAL", "PINNED")
 EVIDENCE_LIMIT = 3
 LLM_CANDIDATES_PER_SIDE = 6
-
-DATA_LIMITATIONS = [
-    "Distance, cuisine and price level are not in the current data, so suggestions are not limited by radius, cuisine or price yet.",
-    "Suggestions are not limited to one area yet: every restaurant in the workspace is a candidate.",
-    "Competitors without collected reviews are listed but cannot be scored in the gap table.",
-]
 
 
 class GapExplanationLLMOutput(BaseModel):
@@ -60,66 +49,33 @@ def collected_review_counts(db: Session) -> Dict[int, int]:
     return {restaurant_id: count for restaurant_id, count in rows}
 
 
-def load_selections(db: Session, restaurant_id: int) -> Dict[int, CompetitorSelection]:
-    rows = db.query(CompetitorSelection).filter(CompetitorSelection.restaurant_id == restaurant_id).all()
-    return {row.competitor_id: row for row in rows}
-
-
-def _volume_distance(own_volume: Optional[int], other_volume: Optional[int]) -> float:
-    if own_volume is None or other_volume is None:
-        return float("inf")
-    return float(abs(other_volume - own_volume))
-
-
-def _reasons(
-    restaurant: Restaurant,
-    other: Restaurant,
-    source: str,
-    collected: int,
-    similarity_score: Optional[float] = None,
-) -> List[str]:
-    reasons: List[str] = []
-    if source == "PINNED":
-        reasons.append("Pinned by you")
-    elif source == "MANUAL":
-        reasons.append("Added manually")
-    if similarity_score is not None:
-        reasons.append(f"{round(similarity_score * 100)}% similar guest review profile")
-    if collected:
-        reasons.append(f"{collected} collected reviews, compared on the same criteria")
-    else:
-        reasons.append("No collected reviews yet, so not scored in the gap table")
-    if other.user_rating_count is not None and restaurant.user_rating_count is not None:
-        reasons.append(f"{other.user_rating_count:,} Google reviews (yours: {restaurant.user_rating_count:,})")
-    return reasons
+def selected_competitor_ids(db: Session, restaurant_id: int) -> List[int]:
+    """Competitor ids the owner selected, in the order they were added."""
+    rows = (
+        db.query(CompetitorSelection.competitor_id)
+        .filter(
+            CompetitorSelection.restaurant_id == restaurant_id,
+            CompetitorSelection.status.in_(SELECTED_STATUSES),
+        )
+        .order_by(CompetitorSelection.created_at.asc(), CompetitorSelection.id.asc())
+        .all()
+    )
+    return [row.competitor_id for row in rows]
 
 
 def build_competitive_set(db: Session, restaurant: Restaurant, can_edit: bool) -> Dict[str, Any]:
-    selections = load_selections(db, restaurant.id)
+    selected_ids = [cid for cid in selected_competitor_ids(db, restaurant.id) if cid != restaurant.id]
+    by_id = {
+        other.id: other
+        for other in db.query(Restaurant).filter(Restaurant.id.in_(selected_ids)).all()
+    } if selected_ids else {}
     counts = collected_review_counts(db)
-    others = db.query(Restaurant).filter(Restaurant.id != restaurant.id).order_by(Restaurant.id.asc()).all()
-
-    kept = [other for other in others if other.id in selections and selections[other.id].status in KEPT_STATUSES]
-    dismissed = [other for other in others if other.id in selections and selections[other.id].status == "DISMISSED"]
-    excluded_ids = {other.id for other in kept} | {other.id for other in dismissed}
-    pool = [other for other in others if other.id not in excluded_ids]
-
-    similarity_scores = rank_restaurants_by_embedding_similarity(
-        db, restaurant.id, [other.id for other in kept + pool]
-    )
-
-    pool.sort(key=lambda other: (
-        0 if counts.get(other.id, 0) > 0 else 1,
-        0 if other.id in similarity_scores else 1,
-        -similarity_scores[other.id] if other.id in similarity_scores else 0.0,
-        _volume_distance(restaurant.user_rating_count, other.user_rating_count),
-        other.id,
-    ))
-    slots = max(0, settings.COMPETITOR_MAX_SUGGESTIONS - len(kept))
-    suggested = pool[:slots]
 
     competitors: List[Dict[str, Any]] = []
-    for other, source in [(item, selections[item.id].status) for item in kept] + [(item, "SUGGESTED") for item in suggested]:
+    for competitor_id in selected_ids:
+        other = by_id.get(competitor_id)
+        if other is None:
+            continue
         collected = counts.get(other.id, 0)
         competitors.append({
             "restaurant_id": other.id,
@@ -131,44 +87,29 @@ def build_competitive_set(db: Session, restaurant: Restaurant, can_edit: bool) -
             "distance_m": None,
             "cuisine": None,
             "price_level": None,
-            "source": source,
             "scorable": collected > 0,
-            "reasons": _reasons(restaurant, other, source, collected, similarity_scores.get(other.id)),
         })
 
-    matching_count = len(kept) + len(pool)
     scored = sum(1 for item in competitors if item["scorable"])
-    minimum = settings.COMPETITOR_MIN_SUGGESTIONS
-    notices: List[str] = []
-    if matching_count < minimum:
-        notices.append(
-            f"Only {matching_count} matching places were found (target: {minimum}). "
-            "Try expanding the radius or relaxing the cuisine filter once location and cuisine data are available."
-        )
-    if scored < minimum:
-        notices.append(
-            f"Only {scored} of these competitors have collected reviews, so the gap table compares against {scored}."
-        )
+    unscored = len(competitors) - scored
+    notice: Optional[str] = None
+    if competitors and unscored:
+        noun = "competitor has" if unscored == 1 else "competitors have"
+        notice = f"{unscored} selected {noun} no collected reviews yet, so the gap table compares against {scored}."
 
     return {
         "restaurant_id": restaurant.id,
         "generated_at": datetime.now(timezone.utc),
         "competitors": competitors,
-        "dismissed": [{"restaurant_id": other.id, "name": other.name} for other in dismissed],
-        "matching_count": matching_count,
         "scored_competitor_count": scored,
-        "min_suggestions": minimum,
-        "max_suggestions": settings.COMPETITOR_MAX_SUGGESTIONS,
         "can_edit": can_edit,
-        "notice": " ".join(notices) or None,
-        "data_limitations": DATA_LIMITATIONS,
+        "notice": notice,
     }
 
 
 def list_manual_candidates(db: Session, restaurant: Restaurant, query: Optional[str], limit: int) -> List[Dict[str, Any]]:
     """Restaurants already in the workspace that can be added manually (name/address + semantic review lookup)."""
-    selections = load_selections(db, restaurant.id)
-    kept_ids = {competitor_id for competitor_id, row in selections.items() if row.status in KEPT_STATUSES}
+    kept_ids = set(selected_competitor_ids(db, restaurant.id))
     base = db.query(Restaurant).filter(Restaurant.id != restaurant.id)
     if kept_ids:
         base = base.filter(Restaurant.id.notin_(kept_ids))
@@ -232,7 +173,7 @@ def list_manual_candidates(db: Session, restaurant: Restaurant, query: Optional[
     return [_serialize(other) for other in results[:limit]]
 
 
-def set_selection(db: Session, restaurant: Restaurant, competitor: Restaurant, status: str, user_id: int) -> None:
+def add_competitor(db: Session, restaurant: Restaurant, competitor: Restaurant, user_id: int) -> None:
     if competitor.id == restaurant.id:
         raise ValueError("A restaurant cannot be its own competitor")
     row = (
@@ -243,12 +184,12 @@ def set_selection(db: Session, restaurant: Restaurant, competitor: Restaurant, s
     if row is None:
         row = CompetitorSelection(restaurant_id=restaurant.id, competitor_id=competitor.id)
         db.add(row)
-    row.status = status
+    row.status = "MANUAL"
     row.created_by_user_id = user_id
     db.commit()
 
 
-def clear_selection(db: Session, restaurant: Restaurant, competitor_id: int) -> None:
+def remove_competitor(db: Session, restaurant: Restaurant, competitor_id: int) -> None:
     db.query(CompetitorSelection).filter(
         CompetitorSelection.restaurant_id == restaurant.id,
         CompetitorSelection.competitor_id == competitor_id,

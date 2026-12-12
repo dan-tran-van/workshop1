@@ -75,6 +75,7 @@ class PricePowerAndStrikeAlertsTestCase(BackendTestCase):
         rival = self.place("Rival Diner")
         own_revs = self.add_reviews(own["id"], "Amazing food and great price value!", [5.0, 5.0])
         rival_revs = self.add_reviews(rival["id"], "Overpriced small portion and bland food.", [2.0, 2.0])
+        self.select_competitors(own["id"], rival["id"])
 
         self.create_account("OWNER", "pp2@example.com", [own["id"]])
         self.login_as("pp2@example.com")

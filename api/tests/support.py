@@ -32,7 +32,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from app.config import settings
 from app.database import Base, get_db
-from app.models import Analysis, Restaurant, User
+from app.models import Analysis, CompetitorSelection, Restaurant, User
 from app.services.auth import create_access_token, hash_password
 from app.services.tts import clear_tts_cache
 
@@ -258,6 +258,12 @@ class BackendTestCase(unittest.TestCase):
         response = self.client.post(f"/restaurants/{restaurant_id}/reviews", json=self.review_payload(restaurant_id, **overrides))
         self.assertEqual(response.status_code, 201, response.text)
         return response.json()
+
+    def select_competitors(self, restaurant_id: int, *competitor_ids: int) -> None:
+        """Add competitors to a restaurant's competitive set, as an owner would."""
+        for competitor_id in competitor_ids:
+            self.db.add(CompetitorSelection(restaurant_id=restaurant_id, competitor_id=competitor_id, status="MANUAL"))
+        self.db.commit()
 
     def target(self, **overrides) -> dict:
         payload = {"target_type": "place_id", "value": "test-google-place", "language_code": "en", "is_active": True}

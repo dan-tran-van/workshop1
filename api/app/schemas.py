@@ -248,13 +248,7 @@ class SyncRunResponse(BaseModel):
 # --------------------------------------------------------
 # Market Comparison Schemas (US-01 competitive set, US-02 gap)
 # --------------------------------------------------------
-CompetitorSelectionStatus = Literal["PINNED", "DISMISSED", "MANUAL"]
-CompetitorSource = Literal["SUGGESTED", "PINNED", "MANUAL"]
 GapStatus = Literal["LEARN", "KEEP", "ATTACK", "INSUFFICIENT_DATA"]
-
-
-class CompetitorSelectionRequest(BaseModel):
-    status: CompetitorSelectionStatus
 
 
 class CompetitorItem(BaseModel):
@@ -268,28 +262,16 @@ class CompetitorItem(BaseModel):
     distance_m: Optional[float] = None
     cuisine: Optional[str] = None
     price_level: Optional[int] = None
-    source: CompetitorSource
     scorable: bool
-    reasons: List[str] = Field(default_factory=list)
-
-
-class DismissedCompetitor(BaseModel):
-    restaurant_id: int
-    name: str
 
 
 class CompetitiveSetResponse(BaseModel):
     restaurant_id: int
     generated_at: datetime
     competitors: List[CompetitorItem]
-    dismissed: List[DismissedCompetitor] = Field(default_factory=list)
-    matching_count: int
     scored_competitor_count: int
-    min_suggestions: int
-    max_suggestions: int
     can_edit: bool
     notice: Optional[str] = None
-    data_limitations: List[str] = Field(default_factory=list)
 
 
 class CompetitorCandidate(BaseModel):

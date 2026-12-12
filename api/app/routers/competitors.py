@@ -10,7 +10,6 @@ from app.routers.auth import ensure_restaurant_access, require_roles
 from app.schemas import (
     CompetitiveSetResponse,
     CompetitorCandidate,
-    CompetitorSelectionRequest,
     GapExplanationResponse,
     GapTableResponse,
     PlaybookMediaRequest,
@@ -22,12 +21,12 @@ from app.schemas import (
 )
 from app.services.competitors import (
     InsufficientDataError,
+    add_competitor,
     build_competitive_set,
     build_gap_table,
-    clear_selection,
     explain_gap,
     list_manual_candidates,
-    set_selection,
+    remove_competitor,
 )
 from app.services.playbook import PlaybookConfigurationError, generate_playbook, generate_playbook_media
 from app.services.price_power import analyze_price_power
@@ -71,10 +70,9 @@ def get_manual_candidates(
 
 
 @router.put("/{competitor_id}", response_model=CompetitiveSetResponse)
-def update_competitor_selection(
+def select_competitor(
     restaurant_id: int,
     competitor_id: int,
-    payload: CompetitorSelectionRequest,
     db: Session = Depends(get_db),
     user: User = Depends(edit_roles),
 ) -> dict:
@@ -83,21 +81,21 @@ def update_competitor_selection(
     if competitor is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Competitor restaurant not found")
     try:
-        set_selection(db, restaurant, competitor, payload.status, user.id)
+        add_competitor(db, restaurant, competitor, user.id)
     except ValueError as error:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)) from error
     return build_competitive_set(db, restaurant, can_edit=True)
 
 
 @router.delete("/{competitor_id}", response_model=CompetitiveSetResponse)
-def reset_competitor_selection(
+def deselect_competitor(
     restaurant_id: int,
     competitor_id: int,
     db: Session = Depends(get_db),
     user: User = Depends(edit_roles),
 ) -> dict:
     restaurant = _restaurant_for(db, restaurant_id, user)
-    clear_selection(db, restaurant, competitor_id)
+    remove_competitor(db, restaurant, competitor_id)
     return build_competitive_set(db, restaurant, can_edit=True)
 
 
