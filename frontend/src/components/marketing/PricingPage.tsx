@@ -1,6 +1,5 @@
-import { useLayoutEffect, useRef, type MouseEvent } from "react";
-import { Check } from "lucide-react";
-import { PLAN_COMPARISON, PLANS, getPlan, planPrice, type BillingCycle } from "../../data/plans";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { PLAN_COMPARISON, PLANS, PRICING_TIERS, comparisonLabel, getPlan, planPrice, type BillingCycle, type CataloguePlan } from "../../data/plans";
 import { PublicFooter, PublicHeader } from "./PublicHeader";
 
 const FAQ = [
@@ -10,24 +9,41 @@ const FAQ = [
   { q: "Do I need a card to try Pro?", a: "No. Demo checkout shows the selected price and billing cycle without collecting payment details." },
 ];
 
-function comparisonLabel(value: string | boolean) {
-  if (typeof value === "string") return value;
-  return value ? "Included" : "Not included";
-}
-
 function focusHeading(heading: HTMLHeadingElement | null, compare: boolean) {
   heading?.focus({ preventScroll: true });
   if (compare) heading?.scrollIntoView({ block: "start" });
   else window.scrollTo(0, 0);
 }
 
-export function PricingPage({ params }: { params: URLSearchParams }) {
+type PricingPageProps = {
+  params: URLSearchParams;
+  loadPlans: (signal: AbortSignal) => Promise<{ plans: CataloguePlan[] }>;
+};
+
+export function PricingPage({ params, loadPlans }: PricingPageProps) {
   const billing = params.get("billing") === "annual" ? "annual" : "monthly";
   const compare = params.get("section") === "compare";
   const pricingHref = billing === "annual" ? "#/pricing?billing=annual" : "#/pricing";
   const pricingHeading = useRef<HTMLHeadingElement>(null);
   const comparisonHeading = useRef<HTMLHeadingElement>(null);
   const proPrice = planPrice(getPlan("pro"), billing);
+  const [catalogue, setCatalogue] = useState<CataloguePlan[]>([]);
+  const tiers = PRICING_TIERS.map((tier) => ({
+    ...tier,
+    plan: catalogue.find(({ plan }) => plan === tier.id),
+  }));
+
+  useEffect(() => {
+    const controller = new AbortController();
+    loadPlans(controller.signal)
+      .then(({ plans }) => {
+        if (!controller.signal.aborted && Array.isArray(plans)) setCatalogue(plans);
+      })
+      .catch(() => {
+        // The standalone demo keeps the published comparison if the API is unavailable.
+      });
+    return () => controller.abort();
+  }, [loadPlans]);
 
   useLayoutEffect(() => {
     focusHeading(compare ? comparisonHeading.current : pricingHeading.current, compare);
@@ -57,7 +73,7 @@ export function PricingPage({ params }: { params: URLSearchParams }) {
           <div className="mk-container mk-section-head">
             <span className="section-kicker">PRICING</span>
             <h1 ref={pricingHeading} tabIndex={-1}>Simple pricing for every kitchen</h1>
-            <p>Start on Free, and move to Pro when you need competitor insight and more locations.</p>
+            <p>Try Free or Pro in the demo, or compare all three plans below.</p>
             <div className="mk-billing-toggle" role="group" aria-label="Billing cycle">
               <button type="button" aria-pressed={billing === "monthly"} className={billing === "monthly" ? "active" : undefined} onClick={() => selectBilling("monthly")}>Monthly</button>
               <button type="button" aria-pressed={billing === "annual"} className={billing === "annual" ? "active" : undefined} onClick={() => selectBilling("annual")}>Annual <span className="mk-save">Save 20%</span></button>
@@ -85,9 +101,6 @@ export function PricingPage({ params }: { params: URLSearchParams }) {
                   </p>
                   <a className={`button ${plan.highlighted ? "button-primary" : "button-secondary"} mk-button-lg mk-plan-cta`} href={`#/signup?plan=${plan.id}&billing=${billing}`}>{plan.cta}</a>
                   {plan.trialDays > 0 && <p className="mk-plan-disclosure">Demo trial. No payment collected.</p>}
-                  <ul className="mk-plan-features">
-                    {plan.features.map((feature) => <li key={feature}><Check size={15} aria-hidden="true" /> {feature}</li>)}
-                  </ul>
                 </article>
               );
             })}
@@ -96,16 +109,26 @@ export function PricingPage({ params }: { params: URLSearchParams }) {
 
         <section className="mk-section">
           <div className="mk-container">
-            <div className="mk-section-head"><h2 id="compare-plans" ref={comparisonHeading} tabIndex={-1}>Compare plans</h2></div>
+            <div className="mk-section-head">
+              <h2 id="compare-plans" ref={comparisonHeading} tabIndex={-1}>Compare plans</h2>
+              <p id="compare-prices">Placeholder monthly prices. An administrator assigns plans to restaurants.</p>
+            </div>
             <div className="mk-table-wrap">
-              <table className="mk-compare" aria-labelledby="compare-plans">
-                <thead><tr><th scope="col">Feature</th><th scope="col">Free</th><th scope="col">Pro</th></tr></thead>
+              <table className="mk-compare" aria-labelledby="compare-plans" aria-describedby="compare-prices">
+                <thead>
+                  <tr>
+                    <th scope="col">Feature</th>
+                    {tiers.map(({ id, name, monthlyPrice, plan }) => {
+                      const price = plan?.price_usd_per_month ?? monthlyPrice;
+                      return <th scope="col" key={id}>{name} <span>${price}{price > 0 ? "/mo" : ""}</span></th>;
+                    })}
+                  </tr>
+                </thead>
                 <tbody>
                   {PLAN_COMPARISON.map((row) => (
                     <tr key={row.label}>
                       <th scope="row">{row.label}</th>
-                      <td>{comparisonLabel(row.free)}</td>
-                      <td>{comparisonLabel(row.pro)}</td>
+                      {tiers.map(({ id, plan }, index) => <td key={id}>{comparisonLabel(row, index, plan)}</td>)}
                     </tr>
                   ))}
                 </tbody>

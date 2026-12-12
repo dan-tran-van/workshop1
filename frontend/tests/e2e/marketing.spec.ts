@@ -50,6 +50,44 @@ test("the landing comparison link scrolls and focuses the pricing table heading"
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
 });
 
+test("the comparison shows all three tiers and published quotas when the catalogue is unavailable", async ({ page }) => {
+  await page.goto("/#/pricing?section=compare");
+  const table = page.getByRole("table", { name: "Compare plans" });
+  await expect(table.getByRole("columnheader")).toHaveText(["Feature", "Free $0", "Pro $49/mo", "Business $149/mo"]);
+  const expectedRows = [
+    ["Analyses / month", "5", "300", "Unlimited"],
+    ["Pinned or manual competitors", "2", "15", "Unlimited"],
+    ["Competitive set + gap table", "Yes", "Yes", "Yes"],
+    ["Gap explanations / month", "No", "100", "Unlimited"],
+    ["Manager chat / month", "No", "500", "Unlimited"],
+    ["Playbook refreshes / month", "No", "30", "Unlimited"],
+    ["Price-Power Radar, Strike Alerts", "No", "Yes", "Yes"],
+    ["Text-to-speech", "No", "Yes", "Yes"],
+    ["Social visuals / month", "No", "5", "3,000 (about 100 a day)"],
+  ];
+  for (const [label, ...values] of expectedRows) {
+    const row = table.getByRole("row").filter({ has: page.getByRole("rowheader", { name: label, exact: true }) });
+    await expect(row.getByRole("cell")).toHaveText(values);
+  }
+});
+
+test("the comparison uses current prices and quotas from the public catalogue", async ({ page }) => {
+  await page.route("**/plans", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    await route.fulfill({
+      headers: { "access-control-allow-origin": "*" },
+      json: { plans: [{
+        plan: "BUSINESS", price_usd_per_month: 159, competitor_limit: null,
+        features: [], quotas: [{ metric: "playbook_media", limit: 3_600 }],
+      }] },
+    });
+  });
+  await page.goto("/#/pricing?section=compare");
+  const table = page.getByRole("table", { name: "Compare plans" });
+  await expect(table.getByRole("columnheader", { name: "Business $159/mo" })).toBeVisible();
+  await expect(table.getByRole("cell", { name: "3,600 (about 120 a day)" })).toBeVisible();
+});
+
 test("both plans can be compared on a phone and public pages reflow at 320 pixels", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/#/pricing");
@@ -59,6 +97,11 @@ test("both plans can be compared on a phone and public pages reflow at 320 pixel
   await page.setViewportSize({ width: 320, height: 720 });
   const hasHorizontalOverflow = () => page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
   await expect.poll(hasHorizontalOverflow).toBe(false);
+  const tableHasHorizontalOverflow = () => page.getByRole("table", { name: "Compare plans" }).evaluate((table) => {
+    const scroller = table.parentElement!;
+    return scroller.scrollWidth > scroller.clientWidth;
+  });
+  await expect.poll(tableHasHorizontalOverflow).toBe(false);
   await page.goto("/#/");
   await expect(page.getByRole("heading", { level: 1, name: /Hear every guest/ })).toBeVisible();
   await expect.poll(hasHorizontalOverflow).toBe(false);

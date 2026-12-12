@@ -929,15 +929,14 @@ tbody tr:last-child td { border-bottom: 0; }
 .mk-plan-billing { margin: 4px 0 22px; color: var(--mk-muted); font-size: 13px; }
 .mk-plan-cta { width: 100%; }
 .mk-plan-disclosure, .mk-teaser .mk-plan-disclosure { margin: 8px 0 0; color: var(--mk-muted); font-size: 13px; line-height: 1.45; }
-.mk-plan-features { display: grid; gap: 11px; margin: 26px 0 0; padding: 22px 0 0; border-top: 1px solid var(--line); list-style: none; color: #4e5a52; font-size: 14px; }
-.mk-plan-features li { display: flex; align-items: center; gap: 9px; }
-.mk-plan-features svg { flex: 0 0 auto; color: var(--green); }
-
 .mk-table-wrap { max-width: 860px; margin: 0 auto; overflow-x: auto; background: #fff; border: 1px solid #e6ebe6; border-radius: 14px; }
-.mk-compare { width: 100%; border-collapse: collapse; font-size: 14px; }
-.mk-compare th, .mk-compare td { padding: 14px 20px; border-bottom: 1px solid var(--line); text-align: left; }
-.mk-compare thead th { color: #5f6a63; background: #f7f9f7; font-size: 12px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; }
-.mk-compare tbody th { font-weight: 500; }
+.mk-compare { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 14px; }
+.mk-compare th, .mk-compare td { padding: 14px 20px; border-bottom: 1px solid var(--line); text-align: left; white-space: normal; }
+.mk-compare th:first-child { width: 37%; }
+.mk-compare thead th { color: #5f6a63; background: #f7f9f7; border-top: 0; font-size: 12px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; }
+.mk-compare thead span { display: block; margin-top: 3px; text-transform: none; }
+.mk-compare tbody th { color: var(--ink); background: transparent; border-top: 0; font-size: 14px; font-weight: 500; letter-spacing: 0; text-transform: none; }
+.mk-compare td { color: #4e5a52; font-size: 14px; }
 .mk-compare tr:last-child th, .mk-compare tr:last-child td { border-bottom: 0; }
 
 .mk-faq { max-width: 760px; }
@@ -1009,16 +1008,15 @@ tbody tr:last-child td { border-bottom: 0; }
   .mk-plan-price { font-size: 34px; }
   .mk-plan-billing { margin: 2px 0 10px; }
   .mk-plan-cta { height: 42px; padding-inline: 10px; }
-  .mk-plan-features { display: none; }
-  .mk-compare th, .mk-compare td { padding: 12px 8px; }
-  .mk-compare th:first-child { width: 49%; }
+  .mk-compare th, .mk-compare td { padding: 12px 4px; overflow-wrap: anywhere; }
+  .mk-compare th:first-child { width: 35%; }
+  .mk-compare thead th:last-child { width: 27%; }
+  .mk-compare thead th { font-size: 11px; letter-spacing: 0; }
+  .mk-compare tbody :is(th, td) { font-size: 12px; }
   .mk-footer-note { margin-left: 0; }
 }
 
-/* Marketing overrides for global auth-card / table rules */
-.mk-compare tbody th { color: var(--ink); background: transparent; border-top: 0; font-size: 14px; font-weight: 500; letter-spacing: 0; text-transform: none; white-space: normal; }
-.mk-compare td { color: #4e5a52; font-size: 14px; }
-.mk-compare thead th { border-top: 0; }
+/* Marketing overrides for global auth-card rules */
 .auth-card label.mk-plan-option { display: flex; gap: 12px; color: var(--ink); font-size: inherit; font-weight: inherit; }
 .auth-card .mk-plan-option input { flex: 0 0 auto; width: 16px; height: 16px; padding: 0; margin: 0; }
 

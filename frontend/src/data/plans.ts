@@ -52,19 +52,64 @@ export const PLANS: Plan[] = [
   },
 ];
 
-export type ComparisonRow = { label: string; free: string | boolean; pro: string | boolean };
+export const PRICING_TIERS = [
+  { id: "FREE", name: "Free", monthlyPrice: getPlan("free").monthlyPrice },
+  { id: "PRO", name: "Pro", monthlyPrice: getPlan("pro").monthlyPrice },
+  { id: "BUSINESS", name: "Business", monthlyPrice: 149 },
+] as const;
 
+type PricingTierId = (typeof PRICING_TIERS)[number]["id"];
+type ComparisonValue = number | boolean | null;
+
+export type CataloguePlan = {
+  plan: PricingTierId;
+  price_usd_per_month: number;
+  competitor_limit: number | null;
+  features: { feature: string; included: boolean }[];
+  quotas: { metric: string; limit: number | null }[];
+};
+
+type ComparisonRow = {
+  label: string;
+  fallback: [ComparisonValue, ComparisonValue, ComparisonValue];
+} & ({ metric: string } | { features: string[] } | { capacity: "competitors" });
+
+// Keep the published tier table available in the standalone demo.
 export const PLAN_COMPARISON: ComparisonRow[] = [
-  { label: "Locations", free: "1", pro: "Up to 10" },
-  { label: "Reviews analyzed / month", free: "100", pro: "Unlimited" },
-  { label: "AI sentiment & aspects", free: true, pro: true },
-  { label: "Review search", free: "Keyword", pro: "Semantic" },
-  { label: "Market comparison & competitor set", free: false, pro: true },
-  { label: "Gap-to-Win playbook", free: false, pro: true },
-  { label: "Menu Price-Power Radar", free: false, pro: true },
-  { label: "Google review sync", free: "Weekly", pro: "Daily" },
-  { label: "Bad-review & strike alerts", free: false, pro: true },
+  { label: "Analyses / month", metric: "analyses", fallback: [5, 300, null] },
+  { label: "Pinned or manual competitors", capacity: "competitors", fallback: [2, 15, null] },
+  { label: "Competitive set + gap table", features: ["competitor_set", "competitor_gap"], fallback: [true, true, true] },
+  { label: "Gap explanations / month", metric: "gap_explanations", fallback: [0, 100, null] },
+  { label: "Manager chat / month", metric: "chat_messages", fallback: [0, 500, null] },
+  { label: "Playbook refreshes / month", metric: "playbook_refreshes", fallback: [0, 30, null] },
+  { label: "Price-Power Radar, Strike Alerts", features: ["price_power", "strike_alerts"], fallback: [false, true, true] },
+  { label: "Text-to-speech", features: ["tts"], fallback: [false, true, true] },
+  { label: "Social visuals / month", metric: "playbook_media", fallback: [0, 5, 3_000] },
 ];
+
+const quotaFormatter = new Intl.NumberFormat("en-US");
+
+export function comparisonLabel(row: ComparisonRow, tierIndex: number, plan?: CataloguePlan): string {
+  let value = row.fallback[tierIndex];
+  if (plan) {
+    if ("metric" in row) {
+      const quota = plan.quotas.find(({ metric }) => metric === row.metric);
+      if (quota) value = quota.limit;
+    } else if ("features" in row) {
+      value = row.features.every((key) => plan.features.some(({ feature, included }) => feature === key && included));
+    } else {
+      value = plan.competitor_limit;
+    }
+  }
+
+  if (value === null) return "Unlimited";
+  if (value === false || value === 0) return "No";
+  if (value === true) return "Yes";
+  if ("metric" in row && row.metric === "playbook_media" && PRICING_TIERS[tierIndex].id === "BUSINESS") {
+    return `${quotaFormatter.format(value)} (about ${quotaFormatter.format(Math.round(value / 30))} a day)`;
+  }
+  return quotaFormatter.format(value);
+}
 
 export function getPlan(id: PlanId): Plan {
   return PLANS.find((plan) => plan.id === id) ?? PLANS[0];

@@ -63,6 +63,7 @@ import { LandingPage } from "./components/marketing/LandingPage";
 import { PricingPage } from "./components/marketing/PricingPage";
 import { SignupFlow } from "./components/marketing/SignupFlow";
 import { usePublicRoute } from "./utils/publicRoute";
+import type { CataloguePlan } from "./data/plans";
 import {
   authenticateDemoAccount,
   endDemoSession,
@@ -165,6 +166,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error(message);
   }
   return response.json() as Promise<T>;
+}
+
+function loadPlanCatalogue(signal: AbortSignal) {
+  return request<{ plans: CataloguePlan[] }>("/plans", { signal });
 }
 
 async function requestBlob(path: string, init?: RequestInit): Promise<Blob> {
@@ -294,7 +299,7 @@ function App() {
     if (setupRequired || publicRoute.name === "login") {
       return <AuthScreen setupRequired={setupRequired} onSignIn={signIn} onBootstrap={bootstrapAdmin} />;
     }
-    if (publicRoute.name === "pricing") return <PricingPage params={publicRoute.params} />;
+    if (publicRoute.name === "pricing") return <PricingPage params={publicRoute.params} loadPlans={loadPlanCatalogue} />;
     if (publicRoute.name === "signup") return <SignupFlow key={publicRoute.params.toString()} params={publicRoute.params} />;
     return <LandingPage />;
   }
