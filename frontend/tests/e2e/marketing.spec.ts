@@ -14,6 +14,20 @@ test("landing page is shown to signed-out visitors", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1, name: "Simple pricing for every kitchen" })).toBeVisible();
 });
 
+test("landing hero and review bars respect reduced motion", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/");
+  const intro = page.locator(".mk-hero-copy");
+  const firstBar = page.locator(".mk-mock-bar i").first();
+  await expect(intro).toHaveCSS("animation-name", "mk-landing-enter");
+  await expect(firstBar).toHaveCSS("animation-name", "mk-landing-bar-fill");
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(intro).toHaveCSS("animation-name", "none");
+  await expect(firstBar).toHaveCSS("animation-name", "none");
+  await expect(page.getByRole("link", { name: "See pricing" })).toBeVisible();
+});
+
 test("sign in link opens the existing login screen", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("banner").getByRole("link", { name: "Sign in" }).click();

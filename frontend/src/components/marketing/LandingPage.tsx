@@ -30,7 +30,7 @@ const STEPS = [
 
 export function LandingPage() {
   return (
-    <div className="mk-page">
+    <div className="mk-page mk-landing">
       <PublicHeader active="landing" />
       <main>
         <section className="mk-hero">
