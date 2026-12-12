@@ -59,6 +59,22 @@ import { ManagerChatbot } from "./components/ManagerChatbot";
 import { ReviewSearchPage } from "./components/ReviewSearch";
 import { ReadAloudButton } from "./components/ReadAloudButton";
 import type { ChatResponse, ChatTurn } from "./types/chat";
+import { LandingPage } from "./components/marketing/LandingPage";
+import { PricingPage } from "./components/marketing/PricingPage";
+import { SignupFlow } from "./components/marketing/SignupFlow";
+import { usePublicRoute } from "./utils/publicRoute";
+import {
+  authenticateDemoAccount,
+  endDemoSession,
+  getDemoAccount,
+  getDemoSessionId,
+  startDemoSession,
+  upgradeDemoAccount,
+  useDemoAccount,
+} from "./demo/accounts";
+import { countDemoLocations, demoAuthUser, demoRequest } from "./demo/mockApi";
+import { PLAN_LIMITS, QuotaExceededError, type QuotaKind } from "./demo/quota";
+import { LockedFeature, PlanUsagePage, UpgradeDialog } from "./components/PlanUsage";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000").replace(/\/$/, "");
 
@@ -108,7 +124,7 @@ type SyncRun = {
   error_message: string | null;
 };
 
-type Page = "overview" | "restaurants" | "insights" | "search" | "market" | "sync" | "users";
+type Page = "overview" | "restaurants" | "insights" | "search" | "market" | "sync" | "users" | "plan";
 type UserRole = "OWNER" | "ANALYST" | "ADMIN";
 type AuthUser = {
   id: number;
@@ -121,8 +137,11 @@ type AuthUser = {
 type AdminUser = AuthUser;
 
 let authToken = "";
+/** Set while a browser-only demo account is signed in; API calls then go to the in-browser mock. */
+let demoAccountId: number | null = null;
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  if (demoAccountId !== null) return demoRequest<T>(demoAccountId, path, init);
   const headers = new Headers(init?.headers);
   headers.set("Content-Type", "application/json");
   if (authToken) headers.set("Authorization", `Bearer ${authToken}`);
@@ -149,6 +168,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 async function requestBlob(path: string, init?: RequestInit): Promise<Blob> {
+  if (demoAccountId !== null) return demoRequest<Blob>(demoAccountId, path, init);
   const headers = new Headers(init?.headers);
   if (authToken) headers.set("Authorization", `Bearer ${authToken}`);
   const response = await fetch(`${API_BASE}${path}`, {
@@ -196,8 +216,22 @@ function App() {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [setupRequired, setSetupRequired] = useState(false);
+  const [demoId, setDemoId] = useState<number | null>(null);
+  const publicRoute = usePublicRoute();
 
   useEffect(() => {
+    const savedDemoId = getDemoSessionId();
+    if (savedDemoId !== null) {
+      const account = getDemoAccount(savedDemoId);
+      if (account) {
+        demoAccountId = account.id;
+        setDemoId(account.id);
+        setUser(demoAuthUser(account));
+        setAuthLoading(false);
+        return;
+      }
+      endDemoSession();
+    }
     const savedToken = window.sessionStorage.getItem("gather-access-token");
     if (savedToken) {
       authToken = savedToken;
@@ -217,6 +251,14 @@ function App() {
   }, []);
 
   async function signIn(email: string, password: string) {
+    const demoAccount = await authenticateDemoAccount(email, password);
+    if (demoAccount) {
+      demoAccountId = demoAccount.id;
+      startDemoSession(demoAccount.id);
+      setDemoId(demoAccount.id);
+      setUser(demoAuthUser(demoAccount));
+      return;
+    }
     const result = await request<{ access_token: string; user: AuthUser }>("/auth/login", {
       method: "POST",
       body: JSON.stringify({ email, password }),
@@ -239,17 +281,29 @@ function App() {
 
   function signOut() {
     authToken = "";
+    demoAccountId = null;
+    endDemoSession();
+    setDemoId(null);
     window.sessionStorage.removeItem("gather-access-token");
     setUser(null);
     setSetupRequired(false);
   }
 
   if (authLoading) return <AuthLoading />;
-  if (!user) return <AuthScreen setupRequired={setupRequired} onSignIn={signIn} onBootstrap={bootstrapAdmin} />;
-  return <Dashboard currentUser={user} onSignOut={signOut} />;
+  if (!user) {
+    if (setupRequired || publicRoute.name === "login") {
+      return <AuthScreen setupRequired={setupRequired} onSignIn={signIn} onBootstrap={bootstrapAdmin} />;
+    }
+    if (publicRoute.name === "pricing") return <PricingPage params={publicRoute.params} />;
+    if (publicRoute.name === "signup") return <SignupFlow key={publicRoute.params.toString()} params={publicRoute.params} />;
+    return <LandingPage />;
+  }
+  return <Dashboard currentUser={user} demoAccountId={demoId} onSignOut={signOut} />;
 }
 
-function Dashboard({ currentUser, onSignOut }: { currentUser: AuthUser; onSignOut: () => void }) {
+function Dashboard({ currentUser, demoAccountId: demoId, onSignOut }: { currentUser: AuthUser; demoAccountId: number | null; onSignOut: () => void }) {
+  const demoAccount = useDemoAccount(demoId);
+  const [upgradePrompt, setUpgradePrompt] = useState<{ kind: QuotaKind; message?: string } | null>(null);
   const [page, setPage] = useState<Page>("overview");
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -497,7 +551,8 @@ function Dashboard({ currentUser, onSignOut }: { currentUser: AuthUser; onSignOu
       }
       await loadAnalysisHistory();
     } catch (error) {
-      setDetailError(error instanceof Error ? error.message : "Unable to analyze reviews.");
+      if (error instanceof QuotaExceededError) setUpgradePrompt({ kind: error.kind, message: error.message });
+      else setDetailError(error instanceof Error ? error.message : "Unable to analyze reviews.");
     } finally {
       setAnalyzing(false);
     }
@@ -559,7 +614,12 @@ function Dashboard({ currentUser, onSignOut }: { currentUser: AuthUser; onSignOu
       await loadRestaurants("");
       setSelectedId(created.id);
     } catch (error) {
-      setAddRestaurantError(error instanceof Error ? error.message : "Unable to add this restaurant.");
+      if (error instanceof QuotaExceededError) {
+        setAddRestaurantOpen(false);
+        setUpgradePrompt({ kind: error.kind, message: error.message });
+      } else {
+        setAddRestaurantError(error instanceof Error ? error.message : "Unable to add this restaurant.");
+      }
     } finally {
       setAddingRestaurant(false);
     }
@@ -606,10 +666,13 @@ function Dashboard({ currentUser, onSignOut }: { currentUser: AuthUser; onSignOu
     if (currentUser.role !== "ADMIN" && (page === "sync" || page === "users")) {
       setPage("overview");
     }
+    if (page === "plan" && demoId === null) {
+      setPage("overview");
+    }
     if (currentUser.role === "ADMIN" && page === "market") {
       setPage("overview");
     }
-  }, [currentUser.role, page]);
+  }, [currentUser.role, demoId, page]);
 
   const pageTitles: Record<Page, { title: string; subtitle: string }> = {
     overview: { title: "Good morning", subtitle: "Here’s what your guests are saying." },
@@ -619,7 +682,22 @@ function Dashboard({ currentUser, onSignOut }: { currentUser: AuthUser; onSignOu
     market: { title: "Market comparison", subtitle: "See where you lead or trail your competitors, and why." },
     sync: { title: "Data sync", subtitle: "Manage Google Maps review collection and sync activity." },
     users: { title: "User access", subtitle: "Manage workspace accounts and their permissions." },
+    plan: { title: "Plan & usage", subtitle: "Track your quota and manage your subscription." },
   };
+
+  function openAddRestaurant() {
+    if (demoAccount && countDemoLocations(demoAccount.id) >= PLAN_LIMITS[demoAccount.planId].locations) {
+      setUpgradePrompt({ kind: "locations" });
+      return;
+    }
+    setAddRestaurantError("");
+    setAddRestaurantOpen(true);
+  }
+
+  function upgradeToPro() {
+    if (demoId !== null) upgradeDemoAccount(demoId);
+    setUpgradePrompt(null);
+  }
   const todayLabel = new Intl.DateTimeFormat("en", { weekday: "long", month: "long", day: "numeric" }).format(new Date()).toUpperCase();
 
   return (
@@ -631,7 +709,13 @@ function Dashboard({ currentUser, onSignOut }: { currentUser: AuthUser; onSignOu
         </a>
         <div className="workspace-switcher">
           <div className="workspace-avatar">{currentUser.full_name.charAt(0).toUpperCase()}</div>
-          <div className="workspace-copy"><strong>Restaurant workspace</strong><span>{titleCase(currentUser.role)}</span></div>
+          <div className="workspace-copy">
+            <strong>Restaurant workspace</strong>
+            <span>
+              {titleCase(currentUser.role)}
+              {demoAccount && <span className={`plan-badge plan-badge-${demoAccount.planId}`}>{demoAccount.planId === "pro" ? "Pro trial" : "Free plan"}</span>}
+            </span>
+          </div>
           <ChevronDown size={15} className="muted-icon" />
         </div>
         <div className="nav-section-label">WORKSPACE</div>
@@ -643,6 +727,7 @@ function Dashboard({ currentUser, onSignOut }: { currentUser: AuthUser; onSignOu
           {currentUser.role !== "ADMIN" && <NavItem active={page === "market"} onClick={() => setPage("market")} icon={<Swords size={17} />} label="Market comparison" />}
           {currentUser.role === "ADMIN" && <NavItem active={page === "sync"} onClick={() => setPage("sync")} icon={<RefreshCw size={17} />} label="Data sync" />}
           {currentUser.role === "ADMIN" && <NavItem active={page === "users"} onClick={() => setPage("users")} icon={<Users size={17} />} label="User access" />}
+          {demoAccount && <NavItem active={page === "plan"} onClick={() => setPage("plan")} icon={<Zap size={17} />} label="Plan & usage" />}
         </nav>
         <div className="sidebar-bottom">
           <div className="help-card">
@@ -682,7 +767,7 @@ function Dashboard({ currentUser, onSignOut }: { currentUser: AuthUser; onSignOu
               <button type="button" className="button button-secondary" onClick={() => { void checkApiConnection(); page === "sync" ? void loadSyncData() : void loadRestaurants(search.trim()); }}>
                 <RefreshCw size={15} /> Refresh
               </button>
-              {(currentUser.role === "ADMIN" || currentUser.role === "OWNER") && <button type="button" className="button button-primary" onClick={() => { setAddRestaurantError(""); setAddRestaurantOpen(true); }}><Plus size={16} /> Add restaurant</button>}
+              {(currentUser.role === "ADMIN" || currentUser.role === "OWNER") && <button type="button" className="button button-primary" onClick={openAddRestaurant}><Plus size={16} /> Add restaurant</button>}
             </div>
           </section>
 
@@ -748,13 +833,25 @@ function Dashboard({ currentUser, onSignOut }: { currentUser: AuthUser; onSignOu
             />
           )}
 
-          {page === "market" && currentUser.role !== "ADMIN" && (
+          {page === "market" && currentUser.role !== "ADMIN" && demoAccount && !PLAN_LIMITS[demoAccount.planId].marketComparison && (
+            <LockedFeature
+              title="Market comparison"
+              body="See where you lead or trail nearby competitors on food, service, price and more."
+              onUpgrade={upgradeToPro}
+            />
+          )}
+
+          {page === "market" && currentUser.role !== "ADMIN" && (!demoAccount || PLAN_LIMITS[demoAccount.planId].marketComparison) && (
             <MarketComparisonPage
               restaurants={restaurants}
               initialRestaurantId={selectedId}
               request={request}
               requestBlob={requestBlob}
             />
+          )}
+
+          {page === "plan" && demoAccount && (
+            <PlanUsagePage account={demoAccount} locationCount={countDemoLocations(demoAccount.id)} onUpgrade={upgradeToPro} />
           )}
 
           {page === "sync" && (
@@ -788,6 +885,7 @@ function Dashboard({ currentUser, onSignOut }: { currentUser: AuthUser; onSignOu
         </div>
       </main>
       {addRestaurantOpen && <AddRestaurantDialog error={addRestaurantError} loading={addingRestaurant} onClose={() => setAddRestaurantOpen(false)} onSubmit={createRestaurant} />}
+      {upgradePrompt && <UpgradeDialog kind={upgradePrompt.kind} message={upgradePrompt.message} onUpgrade={upgradeToPro} onClose={() => setUpgradePrompt(null)} />}
       {addTargetOpen && <AddSyncTargetDialog error={addTargetError} loading={addingTarget} onClose={() => setAddTargetOpen(false)} onSubmit={createSyncTarget} />}
     </div>
   );
@@ -826,7 +924,7 @@ function AuthScreen({ setupRequired, onSignIn, onBootstrap }: {
   return (
     <main className="auth-page">
       <section className="auth-card">
-        <a className="brand auth-brand" href="#" onClick={(event) => event.preventDefault()}>
+        <a className="brand auth-brand" href="#/" aria-label="gather home">
           <span className="brand-mark"><Waves size={21} strokeWidth={2.5} /></span>
           <span className="brand-name">gather<span>.</span></span>
         </a>
@@ -843,6 +941,12 @@ function AuthScreen({ setupRequired, onSignIn, onBootstrap }: {
             {submitting && <LoaderCircle size={15} className="spin" />}{setupRequired ? "Create administrator" : "Sign in"}
           </button>
         </form>
+        {!setupRequired && (
+          <div className="mk-auth-links">
+            <a href="#/"><ChevronLeft size={13} /> Back to home</a>
+            <span>New here? <a href="#/pricing">See plans</a></span>
+          </div>
+        )}
       </section>
     </main>
   );

@@ -479,6 +479,14 @@ export async function installApiMocks(page: Page, options: MockOptions = {}) {
 
 export async function authenticateTestUser(page: Page) {
   const email = page.getByRole("textbox", { name: "Email" });
+  const shell = page.locator(".app-shell");
+  const landing = page.locator(".mk-page");
+  // Signed-out visitors land on the marketing page; the sign-in form lives at #/login.
+  await shell.or(email).or(landing).first().waitFor();
+  if (await landing.isVisible()) {
+    await page.evaluate(() => { window.location.hash = "#/login"; });
+    await email.waitFor();
+  }
   if (await email.isVisible()) {
     await email.fill("test@example.com");
     await page.getByLabel("Password").fill("secure-test-password-123");
