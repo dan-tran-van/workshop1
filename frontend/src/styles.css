@@ -295,12 +295,37 @@ a { color: inherit; text-decoration: none; }
 .review-date { color: #a0a7a2; font-size: 8px; }
 .review-stars { display: flex; gap: 2px; margin-top: 4px; color: #d3a24b; }
 .review-body p { display: -webkit-box; margin: 5px 0 0; overflow: hidden; color: #747d77; font-size: 9px; line-height: 1.6; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.review-row-highlight { box-shadow: 0 0 0 2px #efc8bc; background: #fff9f7; transition: box-shadow 0.3s, background 0.3s; }
 .empty-inline { margin: 8px 0; color: #909992; font-size: 9px; line-height: 1.5; }
 
 .loading-state { display: flex; min-height: 125px; align-items: center; justify-content: center; gap: 9px; color: #808a83; font-size: 10px; }
 .spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .error-banner, .notice-banner { display: flex; align-items: center; gap: 8px; margin: 10px 14px; padding: 10px 11px; color: #9e534b; background: #fff3f0; border: 1px solid #f7dfda; border-radius: 7px; font-size: 10px; line-height: 1.5; }
+
+.bad-review-alerts-panel { margin-bottom: 14px; }
+.bad-review-alerts-badge { display: inline-flex; min-width: 22px; height: 22px; align-items: center; justify-content: center; padding: 0 6px; color: #9e534b; background: #fff3f0; border: 1px solid #f7dfda; border-radius: 12px; font-size: 9px; font-weight: 700; }
+.bad-review-alerts-error { margin-top: 0; }
+.bad-review-alerts-loading { min-height: 72px; }
+.bad-review-alerts-empty { margin: 0 17px 17px; color: #909992; font-size: 9px; line-height: 1.5; }
+.bad-review-alerts-list { margin: 0; padding: 0 10px 12px; list-style: none; }
+.bad-review-alerts-list.compact { padding: 0; }
+.bad-review-alerts-list li + li { margin-top: 6px; }
+.bad-review-alert-row { display: flex; width: 100%; align-items: flex-start; gap: 10px; padding: 10px 11px; color: inherit; text-align: left; background: #fffaf8; border: 1px solid #f7e4df; border-radius: 8px; cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+.bad-review-alert-row:hover { background: #fff5f2; border-color: #efcdc4; }
+.bad-review-alert-row.static { cursor: default; }
+.bad-review-alert-row.static:hover { background: #fffaf8; border-color: #f7e4df; }
+.bad-review-alert-rating { display: inline-flex; flex-shrink: 0; align-items: center; gap: 3px; padding: 4px 7px; color: #b06a2d; background: #fff; border: 1px solid #f0ddd4; border-radius: 6px; font-size: 9px; font-weight: 700; }
+.bad-review-alert-copy { display: grid; min-width: 0; gap: 3px; font-size: 9px; line-height: 1.45; }
+.bad-review-alert-copy strong { color: #4c5650; font-size: 10px; }
+.bad-review-alert-copy > span { color: #8e9791; }
+.bad-review-alert-excerpt { color: #6d7770 !important; }
+.bad-review-alert-jump { flex-shrink: 0; align-self: center; margin-left: auto; font-size: 9px; }
+.bad-review-alerts-detail { margin-bottom: 14px; padding: 12px 13px; background: #fff8f6; border: 1px solid #f5ddd6; border-radius: 9px; }
+.bad-review-alerts-detail.loading, .bad-review-alerts-detail.error { display: flex; align-items: center; gap: 8px; color: #9e534b; font-size: 9px; }
+.bad-review-alerts-detail-heading { display: flex; gap: 10px; margin-bottom: 10px; color: #9e534b; }
+.bad-review-alerts-detail-heading strong { display: block; color: #744c46; font-size: 10px; }
+.bad-review-alerts-detail-heading p { margin: 3px 0 0; color: #9a6a64; font-size: 9px; line-height: 1.45; }
 .empty-state { display: grid; justify-items: center; padding: 27px 16px; text-align: center; }
 .empty-state .empty-icon { margin-bottom: 9px; }
 .empty-state > strong { color: #4c5650; font: 700 11px "Manrope", sans-serif; }
