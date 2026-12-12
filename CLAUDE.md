@@ -27,14 +27,16 @@ cd api && pip install -r requirements.txt
 ## Architecture & Codebase
 
 - **Backend (`api/`)**: FastAPI + SQLAlchemy 2.0 + SQLite (`data.db`).
-  - `app/models.py`: SQLAlchemy models (`User`, `Restaurant`, `Review`, `Analysis`, `SyncTarget`, `SyncRun`, `Notification`).
+  - `app/models.py`: SQLAlchemy models (`User`, `Restaurant`, `Review`, `Analysis`, `CompetitorSelection`, `CompetitorPlaybook`, `CompetitorStrikeAlert`, `SyncTarget`, `SyncRun`, `Notification`).
   - `app/schemas.py`: Pydantic v2 schemas.
   - `app/services/llm.py`: LangChain layer, the only module that builds chat/embedding models (`ChatOpenAI`, `OpenAIEmbeddings`) and the structured-output chain. Services never import the `openai` SDK directly. Diagram: `docs/langchain-migration.md`.
   - `app/services/analysis.py`: LLM (LangChain) review sentiment & aspect breakdown analysis with caching and heuristic fallback.
   - `app/services/sync.py`: Google Places review sync with mock support.
-  - `app/services/notifications.py`: bad review notifications, recorded after a successful sync for new Google reviews rated at or below `BAD_REVIEW_RATING_THRESHOLD`.
+  - `app/services/notifications.py`: bad review notifications and post-sync `CompetitorStrikeAlert` cluster detection, recorded after a successful sync without failing the `SyncRun`.
   - `app/services/auth.py` and `app/routers/auth.py`: password hashing, bearer tokens, role checks, and admin user management.
   - `app/services/competitors.py` and `app/routers/competitors.py`: market comparison (US-01 competitive set with `CompetitorSelection` pin/dismiss/manual choices, US-02 criteria gap and review-grounded explanation). Scope limits and roadmap: `docs/market-comparison.md`.
+  - `app/services/playbook.py`: Gap-to-Win Playbook (LangGraph Dual-RAG, `tone`/`custom_prompt`, `CompetitorPlaybook` cache) and `gpt-image-2.6` social visual generator. Docs: `docs/gap-to-win-playbook.md`.
+  - `app/services/price_power.py`: Menu Price-Power Radar (`SAFE_PRICE_RAISE`, `VALUE_LEAK`, `COUNTER_SPECIAL`). Docs: `docs/price-power-and-strike-alerts.md`.
   - `app/routers/`: Modular route handlers (`auth.py`, `restaurants.py`, `reviews.py`, `competitors.py`, `sync.py`, `notifications.py`).
   - `seed.py`: Realistic seed data generator.
 - **Frontend (`frontend/`)**: React + TypeScript dashboard with role-based login and navigation.

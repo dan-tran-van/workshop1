@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import sys
 import unittest
 import hashlib
@@ -214,9 +215,85 @@ class VectorStoreTestCase(BackendTestCase):
         self.assertEqual(stored["values"], vector)
         self.assertEqual(
             set(stored["metadata"]),
-            {"review_id", "restaurant_id", "model", "content_hash"},
+            {
+                "review_id",
+                "restaurant_id",
+                "model",
+                "content_hash",
+                "rating",
+                "source",
+                "published_at_ts",
+                "aspects",
+            },
         )
         self.assertNotIn("text", stored["metadata"])
+
+    def test_metadata_indexing_and_pinecone_filtering(self) -> None:
+        r_google_low = self.review(
+            self.restaurant_a["id"],
+            rating=2.0,
+            text="Slow service and rude staff",
+            external_review_id="ext-google-1",
+            published_at="2026-01-15T12:00:00Z",
+        )
+        r_manual_high = self.review(
+            self.restaurant_a["id"],
+            rating=5.0,
+            text="Delicious food and great flavor",
+            published_at="2026-03-10T12:00:00Z",
+        )
+        store_review_embedding(self.db, r_google_low["id"], [1.0, 0.0], "test-model")
+        store_review_embedding(self.db, r_manual_high["id"], [0.9, 0.1], "test-model")
+
+        stored_google = self.pinecone.vectors[f"test-model:{r_google_low['id']}"]["metadata"]
+        self.assertEqual(stored_google["rating"], 2.0)
+        self.assertEqual(stored_google["source"], "google")
+        self.assertEqual(stored_google["aspects"], ["service", "wait_time"])
+        self.assertEqual(
+            stored_google["published_at_ts"],
+            int(datetime(2026, 1, 15, 12, 0, tzinfo=timezone.utc).timestamp()),
+        )
+
+        by_rating = search_similar_reviews(
+            self.db, [1.0, 0.0], "test-model", min_rating=4.0, max_rating=5.0
+        )
+        self.assertEqual([item.review.id for item in by_rating], [r_manual_high["id"]])
+
+        by_source = search_similar_reviews(
+            self.db, [1.0, 0.0], "test-model", source="google"
+        )
+        self.assertEqual([item.review.id for item in by_source], [r_google_low["id"]])
+
+        by_date = search_similar_reviews(
+            self.db,
+            [1.0, 0.0],
+            "test-model",
+            published_after=datetime(2026, 2, 1, tzinfo=timezone.utc),
+            published_before=datetime(2026, 4, 1, tzinfo=timezone.utc),
+        )
+        self.assertEqual([item.review.id for item in by_date], [r_manual_high["id"]])
+
+        by_aspect = search_similar_reviews(
+            self.db, [1.0, 0.0], "test-model", aspects=["service"]
+        )
+        self.assertEqual([item.review.id for item in by_aspect], [r_google_low["id"]])
+
+    def test_invalid_metadata_filters_are_rejected(self) -> None:
+        review = self.review(self.restaurant_a["id"])
+        store_review_embedding(self.db, review["id"], [1.0, 0.0], "test-model")
+        for kwargs in (
+            {"min_rating": 0.5},
+            {"max_rating": 5.5},
+            {"min_rating": 4.0, "max_rating": 2.0},
+            {"source": "yelp"},
+            {
+                "published_after": datetime(2026, 5, 1, tzinfo=timezone.utc),
+                "published_before": datetime(2026, 1, 1, tzinfo=timezone.utc),
+            },
+            {"aspects": ["unknown_aspect"]},
+        ):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                search_similar_reviews(self.db, [1.0, 0.0], "test-model", **kwargs)
 
     def test_legacy_migration_skips_stale_content_and_is_idempotent(self) -> None:
         review = self.review(self.restaurant_a["id"], text="Updated text")
@@ -340,6 +417,81 @@ class ReviewSearchApiTestCase(BackendTestCase):
         self.assertEqual(scoped.status_code, 200, scoped.text)
         self.assertEqual([item["id"] for item in scoped.json()["results"]], [self.rev_cold["id"]])
         self.assertEqual(forbidden.status_code, 404)
+
+    def test_search_endpoint_applies_metadata_filters_in_semantic_and_keyword_modes(self) -> None:
+        rev_google_bad = self.review(
+            self.restaurant_a["id"],
+            rating=1.0,
+            text="Cold food and slow service at dinner",
+            external_review_id="google-filter-1",
+            published_at="2026-01-10T10:00:00Z",
+        )
+        rev_manual_good = self.review(
+            self.restaurant_a["id"],
+            rating=5.0,
+            text="Cold brew coffee and great food",
+            published_at="2026-03-10T10:00:00Z",
+        )
+        model = settings.OPENAI_EMBEDDING_MODEL
+        store_review_embedding(self.db, rev_google_bad["id"], [0.95, 0.05], model)
+        store_review_embedding(self.db, rev_manual_good["id"], [0.9, 0.1], model)
+
+        with patch.object(settings, "OPENAI_API_KEY", "test-key"), patch(
+            "app.services.vector_store.embed_texts",
+            return_value=[[1.0, 0.0]],
+        ):
+            semantic_filtered = self.client.get(
+                "/reviews/search",
+                params={
+                    "q": "cold food",
+                    "max_rating": 2.0,
+                    "source": "google",
+                    "aspect": ["service"],
+                    "published_after": "2026-01-01T00:00:00Z",
+                    "published_before": "2026-02-01T00:00:00Z",
+                },
+            )
+
+        self.assertEqual(semantic_filtered.status_code, 200, semantic_filtered.text)
+        self.assertEqual(semantic_filtered.json()["mode"], "semantic")
+        self.assertEqual(
+            [item["id"] for item in semantic_filtered.json()["results"]],
+            [rev_google_bad["id"]],
+        )
+
+        with patch("app.services.vector_store.embed_texts", return_value=[]):
+            keyword_filtered = self.client.get(
+                "/reviews/search",
+                params={
+                    "q": "cold",
+                    "min_rating": 4.0,
+                    "source": "manual",
+                    "aspect": ["food"],
+                    "published_after": "2026-03-01T00:00:00Z",
+                },
+            )
+
+        self.assertEqual(keyword_filtered.status_code, 200, keyword_filtered.text)
+        self.assertEqual(keyword_filtered.json()["mode"], "keyword_fallback")
+        self.assertEqual(
+            [item["id"] for item in keyword_filtered.json()["results"]],
+            [rev_manual_good["id"]],
+        )
+
+        invalid_rating = self.client.get(
+            "/reviews/search", params={"q": "cold", "min_rating": 4.0, "max_rating": 2.0}
+        )
+        self.assertEqual(invalid_rating.status_code, 422)
+
+        invalid_dates = self.client.get(
+            "/reviews/search",
+            params={
+                "q": "cold",
+                "published_after": "2026-04-01T00:00:00Z",
+                "published_before": "2026-01-01T00:00:00Z",
+            },
+        )
+        self.assertEqual(invalid_dates.status_code, 422)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import List, Optional, Any, Dict, Literal
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 UserRole = Literal["OWNER", "ANALYST", "ADMIN"]
@@ -349,6 +349,48 @@ class GapExplanationResponse(BaseModel):
 
 
 # --------------------------------------------------------
+# Manager Chatbot Schemas
+# --------------------------------------------------------
+CHAT_MAX_MESSAGE_LENGTH = 1000
+CHAT_MAX_HISTORY_CONTENT_LENGTH = 4000
+CHAT_MAX_HISTORY_TURNS = 10
+
+
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=CHAT_MAX_HISTORY_CONTENT_LENGTH)
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=CHAT_MAX_MESSAGE_LENGTH)
+    # Stateless chat: the client sends the earlier turns back with every message.
+    history: List[ChatTurn] = Field(default_factory=list, max_length=CHAT_MAX_HISTORY_TURNS * 2)
+
+    @field_validator("message")
+    @classmethod
+    def message_must_not_be_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Message must not be blank")
+        return value.strip()
+
+
+class ChatSource(BaseModel):
+    review_id: int
+    author_name: str
+    rating: float
+    text: str
+    published_at: datetime
+
+
+class ChatResponse(BaseModel):
+    answer: str
+    sources: List[ChatSource] = Field(default_factory=list)
+    analysis_id: Optional[int] = None
+    retrieval_mode: Literal["semantic", "keyword", "recent"]
+    model: str
+
+
+# --------------------------------------------------------
 # Notification Schemas
 # --------------------------------------------------------
 class NotificationResponse(BaseModel):
@@ -364,3 +406,136 @@ class NotificationResponse(BaseModel):
     review: ReviewResponse
 
     model_config = ConfigDict(from_attributes=True)
+
+
+# --------------------------------------------------------
+# Gap-to-Win Playbook & Media Schemas (Phase 1)
+# --------------------------------------------------------
+PlaybookTone = Literal[
+    "hospitality",
+    "celebratory",
+    "storytelling",
+    "value_focused",
+    "playful",
+    "confident",
+]
+
+
+class PlaybookRequest(BaseModel):
+    window_days: int = Field(60, ge=7, le=365)
+    force_refresh: bool = False
+    tone: PlaybookTone = "hospitality"
+    custom_prompt: Optional[str] = Field(None, max_length=500)
+
+    @field_validator("custom_prompt")
+    @classmethod
+    def normalize_custom_prompt(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+
+class PlaybookEvidenceQuote(BaseModel):
+    review_id: int
+    restaurant_id: int
+    restaurant_name: str
+    rating: float
+    text: str
+    published_at: datetime
+    side: Literal["RIVAL", "OWN"]
+
+
+class RivalWeaknessItem(BaseModel):
+    aspect: str
+    competitor_id: int
+    competitor_name: str
+    score_gap: float
+    shift_or_dish_pattern: str
+    summary: str
+    cited_review_ids: List[int] = Field(default_factory=list)
+
+
+class OperationalMoveItem(BaseModel):
+    title: str
+    target_aspect: str
+    action: str
+    expected_impact: str
+
+
+class MarketingAssetItem(BaseModel):
+    channel: Literal["GOOGLE_POST", "SOCIAL_CAPTION", "MENU_CALLOUT"]
+    headline: str
+    body: str
+    overlay_text: str
+    image_prompt: str
+    cited_own_review_ids: List[int] = Field(default_factory=list)
+
+
+class PlaybookResponse(BaseModel):
+    restaurant_id: int
+    window_days: int
+    generated_at: datetime
+    cached: bool
+    model: str
+    rival_weaknesses: List[RivalWeaknessItem] = Field(default_factory=list)
+    operational_moves: List[OperationalMoveItem] = Field(default_factory=list)
+    marketing_assets: List[MarketingAssetItem] = Field(default_factory=list)
+    evidence: List[PlaybookEvidenceQuote] = Field(default_factory=list)
+
+
+class PlaybookMediaRequest(BaseModel):
+    channel: Literal["GOOGLE_POST", "SOCIAL_CAPTION"] = "SOCIAL_CAPTION"
+    headline: str = Field(..., min_length=1, max_length=120)
+    overlay_text: str = Field(..., min_length=1, max_length=80)
+    image_prompt: str = Field(..., min_length=1, max_length=1000)
+    quote_text: Optional[str] = Field(None, max_length=300)
+    aspect_ratio: Literal["1:1", "16:9"] = "1:1"
+    tone: PlaybookTone = "hospitality"
+    custom_prompt: Optional[str] = Field(None, max_length=300)
+
+
+# --------------------------------------------------------
+# Menu Price-Power Radar & Strike Alerts Schemas (Phase 2)
+# --------------------------------------------------------
+PricePowerCategory = Literal["SAFE_PRICE_RAISE", "VALUE_LEAK", "COUNTER_SPECIAL"]
+
+
+class PricePowerItem(BaseModel):
+    category: PricePowerCategory
+    topic: str
+    own_avg_rating: Optional[float] = None
+    rival_avg_rating: Optional[float] = None
+    price_mentions: int = 0
+    food_mentions: int = 0
+    recommendation: str
+    cited_own_review_ids: List[int] = Field(default_factory=list)
+    cited_rival_review_ids: List[int] = Field(default_factory=list)
+
+
+class PricePowerResponse(BaseModel):
+    restaurant_id: int
+    window_days: int
+    generated_at: datetime
+    model: str
+    items: List[PricePowerItem] = Field(default_factory=list)
+    evidence: List[PlaybookEvidenceQuote] = Field(default_factory=list)
+
+
+class StrikeAlertResponse(BaseModel):
+    id: int
+    restaurant_id: int
+    competitor_id: int
+    competitor_name: str
+    sync_run_id: Optional[int] = None
+    aspect: str
+    cluster_count: int
+    window_days: int
+    summary: str
+    cited_review_ids: List[int] = Field(default_factory=list)
+    status: Literal["UNREAD", "ACTIONED", "DISMISSED"]
+    created_at: datetime
+
+
+class StrikeAlertStatusRequest(BaseModel):
+    status: Literal["UNREAD", "ACTIONED", "DISMISSED"]

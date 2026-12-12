@@ -8,6 +8,7 @@ All LLM and embedding calls now go through LangChain. Services no longer import 
 |---|---|---|
 | `analysis.py` `analyze_with_llm` (was `analyze_with_openai`) | `client.chat.completions.create(...)` + `json.loads` + `AnalysisResultPayload.model_validate` | `build_structured_chain(system, AnalysisResultPayload)` |
 | `competitors.py` `_llm_explanation` | `client.chat.completions.create(...)` + `json.loads` + manual type checks | `build_structured_chain(system, GapExplanationLLMOutput)` + the same review-ID grounding checks |
+| `chat.py` `answer_with_llm` | *(New feature)* | `build_conversational_chain(SYSTEM_PROMPT, ChatLLMOutput)` with `MessagesPlaceholder("history")` + review-ID grounding checks |
 | `vector_store.py` `embed_texts` | `client.embeddings.create(...)` | `OpenAIEmbeddings.embed_documents(...)` |
 
 `llm.py` exposes:
@@ -15,6 +16,7 @@ All LLM and embedding calls now go through LangChain. Services no longer import 
 - `get_chat_model(model, temperature)` → `ChatOpenAI`
 - `get_embeddings_model(model)` → `OpenAIEmbeddings` (with `check_embedding_ctx_length=False`, so raw text is sent as before and no tokenizer files are downloaded at runtime)
 - `build_structured_chain(system_prompt, schema, model, temperature)` → `prompt | model (JSON mode) | PydanticOutputParser(schema)`
+- `build_conversational_chain(system_prompt, schema, model, temperature)` → `prompt (system + history + user_prompt) | model (JSON mode) | PydanticOutputParser(schema)`
 - `resolve_chat_model_name(model)` → requested model, else `OPENAI_MODEL`, else `gpt-4o-mini`
 
 ### Using an OpenAI-compatible gateway
@@ -106,4 +108,4 @@ Tests never reach a provider:
 
 - **Observability**: attach LangChain callbacks (or LangSmith) in `llm.py` to track tokens, latency, and fallback rate per restaurant.
 - **Provider swap**: change `get_chat_model` to return another LangChain chat model without touching the services.
-- **RAG chatbot / Pinecone**: reuse `get_embeddings_model` and `get_chat_model` for the manager chatbot and a Pinecone vector store.
+- **RAG chatbot / Pinecone**: implemented in `chat.py` (`POST /restaurants/{id}/chat`), reusing `build_conversational_chain` and `vector_store.search_reviews`. See [docs/manager-chatbot.md](manager-chatbot.md).

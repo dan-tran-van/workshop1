@@ -8,27 +8,35 @@ Market comparison (competitive set and criteria gap): [implemented scope, busine
 
 Backend storage architecture and SQL-vector migration guide: [Pinecone vector store](docs/pinecone-architecture.md).
 
+Manager Chatbot (`POST /restaurants/{id}/chat`): [architecture, RAG retrieval, fallback flow, and API reference](docs/manager-chatbot.md).
+
+Gap-to-Win Playbook & Social Media Visuals (`POST /restaurants/{id}/competitors/playbook`, `/playbook/media`): [LangGraph Dual-RAG architecture, Docker setup, user story, and frontend guide](docs/gap-to-win-playbook.md).
+
+Menu Price-Power Radar & Strike Alerts (`GET /restaurants/{id}/competitors/price-power`, `/strike-alerts`): [perceived-value arbitrage, sync-triggered alerts, and frontend guide](docs/price-power-and-strike-alerts.md).
+
 ---
 
 ## Table of Contents
 
-- [Project Structure](#project-structure)
-- [Collaborator Quick Start](#collaborator-quick-start)
-  - [Option A: Docker Compose (Recommended)](#option-a-docker-compose-recommended)
-  - [Option B: Local Virtual Environment](#option-b-local-virtual-environment)
-  - [Running Tests](#running-tests)
-  - [Frontend Setup (`frontend`)](#frontend-setup-frontend)
-  - [Business Workflow & Role Access](#business-workflow--role-access)
-- [Agentic & AI-Assisted Coding](#agentic--ai-assisted-coding)
-- [Collaboration Guide](#collaboration-guide)
-  - [Code of Conduct](#code-of-conduct)
-  - [Git Collaboration Flow (For Invited Collaborators)](#git-collaboration-flow-for-invited-collaborators)
-  - [Branching Strategy](#branching-strategy)
-  - [Commit Message Conventions](#commit-message-conventions)
-  - [Syncing & Rebasing](#syncing--rebasing)
-  - [Submitting & Reviewing Pull Requests](#submitting--reviewing-pull-requests)
-  - [External Contributors (Fork & PR)](#external-contributors-fork--pr)
-- [Getting Help](#getting-help)
+- [workshop1](#workshop1)
+  - [Table of Contents](#table-of-contents)
+  - [Project Structure](#project-structure)
+  - [Collaborator Quick Start](#collaborator-quick-start)
+    - [Option A: Docker Compose (Recommended)](#option-a-docker-compose-recommended)
+    - [Option B: Local Virtual Environment](#option-b-local-virtual-environment)
+    - [Running Tests](#running-tests)
+    - [Frontend Setup (`frontend`)](#frontend-setup-frontend)
+  - [Business Workflow \& Role Access](#business-workflow--role-access)
+  - [Agentic \& AI-Assisted Coding](#agentic--ai-assisted-coding)
+  - [Collaboration Guide](#collaboration-guide)
+    - [Code of Conduct](#code-of-conduct)
+    - [Git Collaboration Flow (For Invited Collaborators)](#git-collaboration-flow-for-invited-collaborators)
+      - [Step-by-Step Collaborator Workflow:](#step-by-step-collaborator-workflow)
+    - [Branching Strategy](#branching-strategy)
+    - [Commit Message Conventions](#commit-message-conventions)
+    - [Submitting \& Reviewing Pull Requests](#submitting--reviewing-pull-requests)
+    - [External Contributors (Fork \& PR)](#external-contributors-fork--pr)
+  - [Getting Help](#getting-help)
 
 ---
 
